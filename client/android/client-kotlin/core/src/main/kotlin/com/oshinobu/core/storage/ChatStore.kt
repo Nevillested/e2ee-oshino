@@ -527,6 +527,52 @@ class ChatStore(private val secure: SecureStore, private val now: () -> Long = S
         if (changed) writePeers(peers)
     }
 
+    // ---------------- перенос переписки (backup/ChatBackup.kt) ----------------
+
+    /** Все видимые чаты с историей — для файла переноса. */
+    suspend fun exportChats(): List<Pair<ChatSummary, List<StoredMessage>>> =
+        getKnownPeers().map { it to getMessages(it.peerLogin) }
+
+    /**
+     * Чат из файла переноса — объединение с тем, что уже есть на телефоне:
+     * сообщения с тем же id не дублируются (остаётся местная версия), удалённые
+     * здесь (надгробия) не возвращаются. Настройки чата из файла заполняют только
+     * пустые местные. Непрочитанных из файла прибавляется не больше, чем новых
+     * входящих, — повторный импорт того же файла их не удваивает. Возвращает
+     * число добавленных сообщений.
+     */
+    suspend fun importChat(imported: ChatSummary, messages: List<StoredMessage>): Int {
+        val login = imported.peerLogin
+        val (fresh, merged) = withPeerLock(login) {
+            val local = getMessages(login)
+            val have = local.mapTo(HashSet()) { it.messageId }
+            val tombstones = getTombstones(login)
+            val newOnes = messages.filter { it.messageId !in have && it.messageId !in tombstones }.distinctBy { it.messageId }
+            val all = (local + newOnes).sortedBy { it.timestamp }
+            if (newOnes.isNotEmpty()) writeMessages(login, all)
+            newOnes to all
+        }
+        withPeersLock {
+            val peers = readPeers()
+            val p = peers.firstOrNull { it.peerLogin == login }
+                ?: ChatSummary(login, "", 0).also { peers += it }
+            val ids = merged.mapTo(HashSet()) { it.messageId }
+            if (p.lastKnownAccountId == null) p.lastKnownAccountId = imported.lastKnownAccountId
+            if (p.lastKnownDeviceId == null) p.lastKnownDeviceId = imported.lastKnownDeviceId
+            if (p.chatPinnedAt == null) p.chatPinnedAt = imported.chatPinnedAt
+            if (p.pinnedMessageId == null && imported.pinnedMessageId in ids) p.pinnedMessageId = imported.pinnedMessageId
+            p.unreadCount += minOf(imported.unreadCount, fresh.count { !it.isMine })
+            merged.lastOrNull()?.let { last ->
+                p.lastMessage = previewMarker(last)
+                p.lastTimestamp = last.timestamp
+                p.lastMessageIsMine = last.isMine
+                p.lastMessageIsRead = last.isMine && last.status == MessageStatus.READ
+            }
+            writePeers(peers)
+        }
+        return fresh.size
+    }
+
     data class SendingText(val peerLogin: String, val messageId: String, val text: String)
 
     /** Свои текстовые сообщения, застрявшие в 'sending' (переотправка при старте). */

@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.outlined.Email
 import androidx.compose.material.icons.outlined.EmojiEmotions
+import androidx.compose.material.icons.outlined.ImportExport
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Lock
@@ -69,7 +70,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 /** Пункты настроек открываются окнами поверх вкладки. */
-private enum class SettingsDialog { EMAIL, PASSWORD, PRIVACY, APP_LOCK, ABOUT, LANGUAGE, FONT, REACTION, CLEAR_CACHE, LOGOUT, DELETE_ACCOUNT }
+private enum class SettingsDialog { EMAIL, PASSWORD, PRIVACY, APP_LOCK, ABOUT, LANGUAGE, FONT, REACTION, CLEAR_CACHE, DATA_TRANSFER, LOGOUT, DELETE_ACCOUNT }
 
 @Composable
 fun SettingsTab(onSignedOut: () -> Unit, onOpenTheme: () -> Unit) {
@@ -83,6 +84,7 @@ fun SettingsTab(onSignedOut: () -> Unit, onOpenTheme: () -> Unit) {
         SettingsItem(Icons.Filled.TextFields, Color(0xFF5AC8FA), R.string.settings_fontSize) { dialog = SettingsDialog.FONT }
         SettingsItem(Icons.Outlined.PrivacyTip, Color(0xFF34C759), R.string.settings_privacy) { dialog = SettingsDialog.PRIVACY }
         SettingsItem(Icons.Outlined.PhonelinkLock, Color(0xFF5E5CE6), R.string.settings_appLock) { dialog = SettingsDialog.APP_LOCK }
+        SettingsItem(Icons.Outlined.ImportExport, Color(0xFF007AFF), R.string.settings_dataTransfer) { dialog = SettingsDialog.DATA_TRANSFER }
         SettingsItem(Icons.Filled.CleaningServices, Color(0xFF00C7BE), R.string.settings_clearCache) { dialog = SettingsDialog.CLEAR_CACHE }
         SettingsItem(Icons.Outlined.Info, Color(0xFF8E8E93), R.string.settings_about) { dialog = SettingsDialog.ABOUT }
         SettingsItem(Icons.AutoMirrored.Filled.Logout, Color(0xFFFF3B30), R.string.settings_logout, danger = true) { dialog = SettingsDialog.LOGOUT }
@@ -100,6 +102,7 @@ fun SettingsTab(onSignedOut: () -> Unit, onOpenTheme: () -> Unit) {
         SettingsDialog.FONT -> FontSizeDialog(close)
         SettingsDialog.REACTION -> DefaultReactionDialog(close)
         SettingsDialog.CLEAR_CACHE -> ClearCacheDialog(close)
+        SettingsDialog.DATA_TRANSFER -> DataTransferDialog(close)
         SettingsDialog.LOGOUT -> LogoutDialog(close, onSignedOut)
         SettingsDialog.DELETE_ACCOUNT -> DeleteAccountDialog(close, onSignedOut)
         null -> Unit

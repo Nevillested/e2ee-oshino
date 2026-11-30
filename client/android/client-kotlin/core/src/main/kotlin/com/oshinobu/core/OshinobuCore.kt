@@ -35,6 +35,7 @@ import com.oshinobu.core.storage.ChunkedUploadSessionStore
 import com.oshinobu.core.storage.DownloadQueueStore
 import com.oshinobu.core.storage.KeyStore
 import com.oshinobu.core.storage.MediaFiles
+import com.oshinobu.core.backup.ChatBackup
 import com.oshinobu.core.storage.PeerAccountStore
 import com.oshinobu.core.storage.PeerIdentityStore
 import com.oshinobu.core.storage.PendingEmailVerification
@@ -117,6 +118,12 @@ class OshinobuCore(
     val chatActions = ChatActions(api, session, chats, messenger, router, cleanup) {
         session.token?.let { syncBlockedContacts(it) }
     }
+    val backup = ChatBackup(chats, session, afterImport = {
+        session.token?.let { token ->
+            syncMutedChats(token)
+            syncBlockedContacts(token)
+        }
+    })
     val chatService = ChatService(chats, messenger, router, cleanup, pendingSends, pendingSender, logger)
     val calls = CallManager(
         ws, messenger, router, api, session, chats, rtcEngine, scope, logger,

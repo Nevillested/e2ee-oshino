@@ -464,4 +464,25 @@
     <string name="themePreview_msg6">Выбираю тему для приложения 🎨</string>
     <string name="themePreview_msg7">О, покажешь потом?</string>
     <string name="themePreview_msg8">Конечно!</string>
+    <string name="settings_dataTransfer">Перенос переписки</string>
+    <string name="transfer_title">Перенос переписки</string>
+    <string name="transfer_body">Сохраните все чаты в файл под паролем и загрузите его на другом телефоне, войдя в тот же аккаунт. Фото и файлы остаются на сервере, в файле только ссылки на них. Неотправленные сообщения не переносятся.</string>
+    <string name="transfer_export">Экспорт в файл</string>
+    <string name="transfer_import">Импорт из файла</string>
+    <string name="transfer_exportPasswordTitle">Пароль для файла</string>
+    <string name="transfer_passwordHint">Пароль</string>
+    <string name="transfer_exportPasswordNote">Не меньше 8 символов. Без этого пароля файл не открыть, восстановить его нельзя.</string>
+    <string name="transfer_passwordTooShort">Пароль должен быть не короче 8 символов</string>
+    <string name="transfer_importPasswordTitle">Пароль от файла</string>
+    <string name="transfer_importNote">Чаты из файла объединятся с теми, что уже есть на этом телефоне.</string>
+    <string name="transfer_working">Подождите…</string>
+    <string name="transfer_exported">Переписка сохранена в файл</string>
+    <string name="transfer_imported">Добавлено сообщений: %1$d, чатов: %2$d</string>
+    <string name="transfer_importedNothing">Всё из этого файла уже есть на телефоне</string>
+    <string name="transfer_errorNotBackup">Это не файл переноса Oshinobu</string>
+    <string name="transfer_errorVersion">Файл создан более новой версией Oshinobu. Обновите приложение и попробуйте снова.</string>
+    <string name="transfer_errorPassword">Неверный пароль или файл повреждён</string>
+    <string name="transfer_errorCorrupted">Файл повреждён</string>
+    <string name="transfer_errorAccount">Этот файл принадлежит аккаунту %1$s. Войдите в него, чтобы импортировать переписку.</string>
+    <string name="transfer_errorFile">Не удалось прочитать или сохранить файл</string>
 </resources>

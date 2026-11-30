@@ -464,4 +464,25 @@
     <string name="themePreview_msg6">Picking a theme for the app 🎨</string>
     <string name="themePreview_msg7">Nice, show me later?</string>
     <string name="themePreview_msg8">Sure!</string>
+    <string name="settings_dataTransfer">Transfer chats</string>
+    <string name="transfer_title">Transfer chats</string>
+    <string name="transfer_body">Save all chats to a password-protected file and load it on another phone signed in to the same account. Photos and files stay on the server, the file keeps links to them. Unsent messages are not transferred.</string>
+    <string name="transfer_export">Export to file</string>
+    <string name="transfer_import">Import from file</string>
+    <string name="transfer_exportPasswordTitle">Password for the file</string>
+    <string name="transfer_passwordHint">Password</string>
+    <string name="transfer_exportPasswordNote">At least 8 characters. Without this password the file cannot be opened, and it cannot be recovered.</string>
+    <string name="transfer_passwordTooShort">The password must be at least 8 characters</string>
+    <string name="transfer_importPasswordTitle">File password</string>
+    <string name="transfer_importNote">Chats from the file are merged with the ones already on this phone.</string>
+    <string name="transfer_working">Please wait…</string>
+    <string name="transfer_exported">Chats saved to the file</string>
+    <string name="transfer_imported">Messages added: %1$d, chats: %2$d</string>
+    <string name="transfer_importedNothing">Everything from this file is already on the phone</string>
+    <string name="transfer_errorNotBackup">This is not an Oshinobu transfer file</string>
+    <string name="transfer_errorVersion">The file was made by a newer version of Oshinobu. Update the app and try again.</string>
+    <string name="transfer_errorPassword">Wrong password, or the file is damaged</string>
+    <string name="transfer_errorCorrupted">The file is damaged</string>
+    <string name="transfer_errorAccount">This file belongs to the account %1$s. Sign in to it to import the chats.</string>
+    <string name="transfer_errorFile">Could not read or save the file</string>
 </resources>
