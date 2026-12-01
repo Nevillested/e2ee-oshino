@@ -162,6 +162,11 @@ public:
     Q_INVOKABLE void setAvatar(const QUrl &file);
     Q_INVOKABLE void removeAvatar();
     Q_INVOKABLE void clearCache();
+    /// Перенос переписки: экспорт в файл .oshinobu под паролем и импорт из него.
+    Q_INVOKABLE void exportBackup(const QUrl &file, const QString &password);
+    Q_INVOKABLE void importBackup(const QUrl &file, const QString &password);
+    /// Предложенное имя файла экспорта в «Документах».
+    Q_INVOKABLE QUrl backupFileUrl() const;
     Q_INVOKABLE void setPin(const QString &pin);
     Q_INVOKABLE void removePin();
     Q_INVOKABLE void setLockEnabled(bool on);

@@ -461,3 +461,26 @@
 "themePreview_msg6" = "Выбираю тему для приложения 🎨";
 "themePreview_msg7" = "О, покажешь потом?";
 "themePreview_msg8" = "Конечно!";
+
+/* Перенос переписки */
+"settings_dataTransfer" = "Перенос переписки";
+"transfer_title" = "Перенос переписки";
+"transfer_body" = "Сохраните все чаты в файл под паролем и загрузите его на другом телефоне, войдя в тот же аккаунт. Фото и файлы остаются на сервере, в файле только ссылки на них. Неотправленные сообщения не переносятся.";
+"transfer_export" = "Экспорт в файл";
+"transfer_import" = "Импорт из файла";
+"transfer_exportPasswordTitle" = "Пароль для файла";
+"transfer_passwordHint" = "Пароль";
+"transfer_exportPasswordNote" = "Не меньше 8 символов. Без этого пароля файл не открыть, восстановить его нельзя.";
+"transfer_passwordTooShort" = "Пароль должен быть не короче 8 символов";
+"transfer_importPasswordTitle" = "Пароль от файла";
+"transfer_importNote" = "Чаты из файла объединятся с теми, что уже есть на этом телефоне.";
+"transfer_working" = "Подождите…";
+"transfer_exported" = "Переписка сохранена в файл";
+"transfer_imported" = "Добавлено сообщений: %1$ld, чатов: %2$ld";
+"transfer_importedNothing" = "Всё из этого файла уже есть на телефоне";
+"transfer_errorNotBackup" = "Это не файл переноса Oshinobu";
+"transfer_errorVersion" = "Файл создан более новой версией Oshinobu. Обновите приложение и попробуйте снова.";
+"transfer_errorPassword" = "Неверный пароль или файл повреждён";
+"transfer_errorCorrupted" = "Файл повреждён";
+"transfer_errorAccount" = "Этот файл принадлежит аккаунту %1$@. Войдите в него, чтобы импортировать переписку.";
+"transfer_errorFile" = "Не удалось прочитать или сохранить файл";

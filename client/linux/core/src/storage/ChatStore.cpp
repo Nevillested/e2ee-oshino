@@ -376,6 +376,58 @@ QList<std::pair<QString, StoredMessage>> ChatStore::sendingMessages() {
     return out;
 }
 
+int ChatStore::importChat(const ChatSummary &imported, const QList<StoredMessage> &incoming) {
+    const QString login = imported.peerLogin;
+    QList<StoredMessage> &list = loaded(login);
+    QSet<QString> have;
+    for (const auto &m : list) have.insert(m.messageId);
+    const QStringList tombList = tombstones(login);
+    const QSet<QString> tomb(tombList.begin(), tombList.end());
+    QList<StoredMessage> fresh;
+    for (const auto &m : incoming) {
+        if (have.contains(m.messageId) || tomb.contains(m.messageId)) continue;
+        have.insert(m.messageId);
+        fresh << m;
+    }
+    if (!fresh.isEmpty()) {
+        QSqlDatabase db = QSqlDatabase::database(connection_);
+        db.transaction();
+        for (const auto &m : fresh) {
+            list << m;
+            writeMessage(login, m);
+        }
+        db.commit();
+        std::stable_sort(list.begin(), list.end(), [](const StoredMessage &a, const StoredMessage &b) { return a.timestamp < b.timestamp; });
+    }
+    const int freshIncoming = int(std::count_if(fresh.begin(), fresh.end(), [](const StoredMessage &m) { return !m.isMine; }));
+    const auto merge = [&](ChatSummary &p) {
+        QSet<QString> ids;
+        for (const auto &m : list) ids.insert(m.messageId);
+        if (!p.lastKnownAccountId) p.lastKnownAccountId = imported.lastKnownAccountId;
+        if (!p.lastKnownDeviceId) p.lastKnownDeviceId = imported.lastKnownDeviceId;
+        if (!p.chatPinnedAt) p.chatPinnedAt = imported.chatPinnedAt;
+        if (!p.pinnedMessageId && imported.pinnedMessageId && ids.contains(*imported.pinnedMessageId)) p.pinnedMessageId = imported.pinnedMessageId;
+        p.unreadCount += std::min(imported.unreadCount, freshIncoming);
+        if (!list.isEmpty()) {
+            const StoredMessage &last = list.last();
+            p.lastMessage = previewMarker(last);
+            p.lastTimestamp = last.timestamp;
+            p.lastMessageIsMine = last.isMine;
+            p.lastMessageIsRead = last.isMine && last.status == MessageStatus::Read;
+        }
+        return true;
+    };
+    if (!updatePeer(login, merge)) {
+        ChatSummary p;
+        p.peerLogin = login;
+        merge(p);
+        peers() << p;
+        writePeer(p);
+        Q_EMIT changed(login);
+    }
+    return int(fresh.size());
+}
+
 // ---------------- список чатов ----------------
 
 QList<ChatSummary> &ChatStore::peers() {

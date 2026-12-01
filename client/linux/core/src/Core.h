@@ -12,6 +12,7 @@
 #include "service/Media.h"
 #include "service/MessageRouter.h"
 #include "service/Messaging.h"
+#include "storage/Backup.h"
 #include "storage/ChatStore.h"
 #include "storage/Stores.h"
 
@@ -116,6 +117,10 @@ public:
     Task<void> setMuted(ChatSummary chat, bool muted);
     Task<void> setBlocked(ChatSummary chat, bool blocked);
     Task<void> resetSession(ChatPeer peer);
+    /// Перенос переписки (storage/Backup.h): готовый файл .oshinobu под паролем.
+    Task<QByteArray> exportBackup(QString password);
+    /// Импорт файла переноса; бросает BackupError. После — мьюты и блокировки с сервера.
+    Task<ChatBackup::ImportResult> importBackup(QByteArray file, QString password);
     void purgeMedia(const QList<StoredMessage> &messages);
     /// Свои вложения, которые грузятся сейчас (message_id).
     QSet<QString> activeUploads() const;

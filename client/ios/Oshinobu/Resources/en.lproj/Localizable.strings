@@ -461,3 +461,26 @@
 "themePreview_msg6" = "Picking a theme for the app 🎨";
 "themePreview_msg7" = "Nice, show me later?";
 "themePreview_msg8" = "Sure!";
+
+/* Перенос переписки */
+"settings_dataTransfer" = "Transfer chats";
+"transfer_title" = "Transfer chats";
+"transfer_body" = "Save all chats to a password-protected file and load it on another phone signed in to the same account. Photos and files stay on the server, the file keeps links to them. Unsent messages are not transferred.";
+"transfer_export" = "Export to file";
+"transfer_import" = "Import from file";
+"transfer_exportPasswordTitle" = "Password for the file";
+"transfer_passwordHint" = "Password";
+"transfer_exportPasswordNote" = "At least 8 characters. Without this password the file cannot be opened, and it cannot be recovered.";
+"transfer_passwordTooShort" = "The password must be at least 8 characters";
+"transfer_importPasswordTitle" = "File password";
+"transfer_importNote" = "Chats from the file are merged with the ones already on this phone.";
+"transfer_working" = "Please wait…";
+"transfer_exported" = "Chats saved to the file";
+"transfer_imported" = "Messages added: %1$ld, chats: %2$ld";
+"transfer_importedNothing" = "Everything from this file is already on the phone";
+"transfer_errorNotBackup" = "This is not an Oshinobu transfer file";
+"transfer_errorVersion" = "The file was made by a newer version of Oshinobu. Update the app and try again.";
+"transfer_errorPassword" = "Wrong password, or the file is damaged";
+"transfer_errorCorrupted" = "The file is damaged";
+"transfer_errorAccount" = "This file belongs to the account %1$@. Sign in to it to import the chats.";
+"transfer_errorFile" = "Could not read or save the file";

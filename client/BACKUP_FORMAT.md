@@ -5,6 +5,10 @@
 (`BackupFile.kt` для контейнера, `ChatBackup.kt` для содержимого и объединения),
 тесты в `BackupTest.kt`. Формат менять только вместе с номером версии.
 
+Реализации: iOS — `ios/OshinobuCore/Sources/OshinobuCore/Backup/`, Linux — `linux/core/src/storage/Backup.{h,cpp}`.
+Общий вектор — `android/client-kotlin/core/src/test/resources/vectors/backup_v1.json` (копии в тестах iOS и
+Linux): файл от Android, пароль записан в NFD; каждый клиент должен открыть его с тем же результатом.
+
 ## Контейнер
 
 | Смещение | Размер | Поле |

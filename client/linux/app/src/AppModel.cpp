@@ -26,6 +26,7 @@
 #include <QLocale>
 #include <QMenu>
 #include <QMimeDatabase>
+#include <QSaveFile>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QUrlQuery>
@@ -508,6 +509,14 @@ void AppModel::fail(std::exception_ptr e) {
         std::rethrow_exception(e);
     } catch (const ApiError &err) {
         Q_EMIT error(errorText(err.key));
+    } catch (const BackupError &err) {
+        switch (err.kind) {
+        case BackupError::Kind::NotABackup: Q_EMIT error(t("transfer_errorNotBackup")); break;
+        case BackupError::Kind::UnsupportedVersion: Q_EMIT error(t("transfer_errorVersion")); break;
+        case BackupError::Kind::WrongPassword: Q_EMIT error(t("transfer_errorPassword")); break;
+        case BackupError::Kind::Corrupted: Q_EMIT error(t("transfer_errorCorrupted")); break;
+        case BackupError::Kind::WrongAccount: Q_EMIT error(t("transfer_errorAccount", {err.ownerLogin})); break;
+        }
     } catch (const StickerUploadError &err) {
         // "archive.tooLarge" → sticker_err_archiveTooLarge (как StickerDialogs.kt)
         const QStringList parts = err.code.split('.');
@@ -742,6 +751,65 @@ void AppModel::setAvatar(const QUrl &file) {
 }
 
 void AppModel::removeAvatar() { runOp(core_->avatars.deleteMine()); }
+
+/// Больше файл переноса без медиа не бывает: всё крупнее — не он.
+static constexpr qint64 MaxBackupFileBytes = 512LL * 1024 * 1024;
+
+QUrl AppModel::backupFileUrl() const {
+    const QString name = QStringLiteral("oshinobu-%1-%2.%3")
+                             .arg(core_->session.login().value_or(QStringLiteral("chats")), QDate::currentDate().toString(Qt::ISODate), BackupFile::Extension);
+    return QUrl::fromLocalFile(QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation) + QLatin1Char('/') + name);
+}
+
+void AppModel::exportBackup(const QUrl &file, const QString &password) {
+    setBusy(true);
+    spawn([](AppModel *self, QString path, QString pw) -> Task<void> {
+        std::exception_ptr err;
+        bool written = false;
+        try {
+            const QByteArray data = co_await self->core_->exportBackup(pw);
+            QSaveFile out(path);
+            written = out.open(QIODevice::WriteOnly) && out.write(data) == data.size() && out.commit();
+        } catch (...) {
+            err = std::current_exception();
+        }
+        self->setBusy(false);
+        if (err) self->fail(err);
+        else if (!written) Q_EMIT self->error(self->t("transfer_errorFile"));
+        else Q_EMIT self->info(self->t("transfer_exported"));
+    }(this, file.toLocalFile(), password));
+}
+
+void AppModel::importBackup(const QUrl &file, const QString &password) {
+    QFile in(file.toLocalFile());
+    if (!in.open(QIODevice::ReadOnly)) {
+        Q_EMIT error(t("transfer_errorFile"));
+        return;
+    }
+    if (in.size() > MaxBackupFileBytes) {
+        Q_EMIT error(t("transfer_errorNotBackup"));
+        return;
+    }
+    setBusy(true);
+    spawn([](AppModel *self, QByteArray data, QString pw) -> Task<void> {
+        std::exception_ptr err;
+        ChatBackup::ImportResult result;
+        try {
+            result = co_await self->core_->importBackup(data, pw);
+        } catch (...) {
+            err = std::current_exception();
+        }
+        self->setBusy(false);
+        if (err) {
+            self->fail(err);
+            co_return;
+        }
+        self->chats_->reload();
+        Q_EMIT self->info(result.messages == 0
+                              ? self->t("transfer_importedNothing")
+                              : self->t("transfer_imported", {result.messages, result.chats}));
+    }(this, in.readAll(), password));
+}
 
 void AppModel::clearCache() {
     const qint64 freed = core_->media.cacheSize();

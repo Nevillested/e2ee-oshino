@@ -76,6 +76,12 @@ public:
     void setLastKnownDeviceId(const QString &peerLogin, const QString &deviceId);
     void setLastKnownAccountId(const QString &peerLogin, const QString &accountId);
 
+    /// Чат из файла переноса (storage/Backup.h) — объединение с местным: сообщения с тем же id
+    /// не дублируются (остаётся местная версия), удалённые здесь (надгробия) не возвращаются,
+    /// настройки чата из файла заполняют только пустые местные, непрочитанных прибавляется не
+    /// больше, чем новых входящих. Возвращает число добавленных сообщений.
+    int importChat(const ChatSummary &imported, const QList<StoredMessage> &incoming);
+
     /// Свои сообщения «отправляется» во всех чатах (для «Передач» и повторов).
     QList<std::pair<QString, StoredMessage>> sendingMessages();
     void wipeAll();

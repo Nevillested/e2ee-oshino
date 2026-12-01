@@ -10,6 +10,15 @@ import com.oshinobu.core.storage.MessageStatus
 import com.oshinobu.core.storage.Session
 import com.oshinobu.core.storage.StoredMessage
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
+import java.io.File
+import java.util.Base64
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.PBEKeySpec
 import kotlin.test.Test
@@ -144,6 +153,85 @@ class BackupTest {
         assertFailsWith<BackupException.WrongPassword> { Phone().backup.import(file, "wrong pass") }
         assertTrue(stranger.chats.getKnownPeers().isEmpty())
         assertEquals(0, stranger.synced)
+    }
+
+    /**
+     * Общий вектор для iOS и Linux (vectors/backup_v1.json): файл, сделанный этим
+     * клиентом, должен открываться там с тем же результатом. Пароль в векторе —
+     * в разложенной форме Unicode (e + U+0301), файл зашифрован составной (é):
+     * клиенты обязаны приводить пароль к NFC. Перегенерация (меняет файл, но не
+     * ожидания): OSHINOBU_WRITE_BACKUP_VECTOR=1 ./gradlew :core:test --tests '*BackupTest*'.
+     */
+    @Test
+    fun `общий вектор файла переноса открывается и даёт ожидаемые чаты`() = runBlocking {
+        val vectorFile = File("src/test/resources/vectors/backup_v1.json")
+        if (System.getenv("OSHINOBU_WRITE_BACKUP_VECTOR") == "1") writeVector(vectorFile)
+        val v = Json.parseToJsonElement(vectorFile.readText()).jsonObject
+        val phone = Phone(login = v.string("owner_login"), accountId = v.string("owner_account_id"))
+        val result = phone.backup.import(Base64.getDecoder().decode(v.string("file")), v.string("password"))
+        val expected = v["expected"]!!.jsonObject
+        assertEquals(expected.optInt("added_messages"), result.messages)
+        for (chat in expected.optObjects("chats")) {
+            val login = chat.string("login")
+            val summary = phone.chats.getKnownPeers().single { it.peerLogin == login }
+            assertEquals(chat.optString("account_id"), summary.lastKnownAccountId)
+            assertEquals(chat.optString("device_id"), summary.lastKnownDeviceId)
+            assertEquals(chat.optInt("unread"), summary.unreadCount)
+            assertEquals(chat.optLong("chat_pinned_at"), summary.chatPinnedAt)
+            assertEquals(chat.optString("pinned_message_id"), summary.pinnedMessageId)
+            val got = phone.chats.getMessages(login).map { ChatBackup.messageJson(it) }
+            assertEquals(chat.optObjects("messages").map { JsonObject(it.filterValues { v -> v !is JsonNull }) }, got.map { JsonObject(it.filterValues { v -> v !is JsonNull }) })
+        }
+    }
+
+    private suspend fun writeVector(target: File) {
+        val old = Phone()
+        old.chats.addMessage("bob", StoredMessage("m1", "привет 👋", true, 1000, status = MessageStatus.READ, myReaction = "👍"), accountId = "acc-bob")
+        old.chats.addMessage(
+            "bob",
+            StoredMessage(
+                "m2", "", false, 2000, isMedia = true, isVideo = true, fileSize = 31_457_280, chunked = true, mediaId = "6f1c2a9e-0000-4000-8000-000000000001",
+                mediaKeyBase64 = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=", durationMs = 12_000, groupId = "grp_1",
+                localPreviewPath = "/old/preview.jpg", readReceiptSent = true, peerReaction = "❤",
+            ),
+            incrementUnread = true,
+        )
+        old.chats.addCallLog("bob", "incoming", "missed", 2500, callId = "c1", incrementUnread = true)
+        old.chats.addMessage("bob", StoredMessage("m3", "ответ", true, 3000, replyToMessageId = "m2", replyToPreview = "🎬", edited = true))
+        old.chats.addMessage("bob", StoredMessage("u1", "не ушло", true, 4000, status = MessageStatus.FAILED))
+        old.chats.setLastKnownDeviceId("bob", "dev-bob")
+        old.chats.setPinned("bob", "m3")
+        old.chats.addMessage("carol", StoredMessage("c1", "стикер", false, 1500, stickerId = "st-1", readReceiptSent = true), accountId = "acc-carol")
+
+        val composed = "Пароль-\u00e9"
+        val payload = Json.parseToJsonElement(
+            BackupFile.open(ChatBackup(old.chats, old.session, now = { 1_764_500_000_000 }, iterations = 1000).export(composed), composed).toString(Charsets.UTF_8),
+        )
+        val file = BackupFile.seal(payload.toString().toByteArray(), composed, 1000, ByteArray(16) { it.toByte() }, ByteArray(12) { (100 + it).toByte() })
+        val fresh = Phone()
+        val result = fresh.backup.import(file, composed)
+        val vector = buildJsonObject {
+            put("comment", "Файл переноса v1 от Android; пароль — в разложенной форме (NFD), клиент должен привести его к NFC. client/BACKUP_FORMAT.md")
+            put("password", "Пароль-e\u0301")
+            put("owner_login", "alice")
+            put("owner_account_id", "acc-alice")
+            put("file", Base64.getEncoder().encodeToString(file))
+            put("expected", buildJsonObject {
+                put("added_messages", result.messages)
+                put("chats", JsonArray(fresh.chats.getKnownPeers().sortedBy { it.peerLogin }.map { c ->
+                    buildJsonObject {
+                        put("login", c.peerLogin)
+                        put("account_id", c.lastKnownAccountId)
+                        put("device_id", c.lastKnownDeviceId)
+                        put("unread", c.unreadCount)
+                        put("chat_pinned_at", c.chatPinnedAt)
+                        put("pinned_message_id", c.pinnedMessageId)
+                        put("messages", JsonArray(fresh.chats.getMessages(c.peerLogin).map { ChatBackup.messageJson(it) }))
+                    }
+                }))
+            })
+        }
+        target.writeText(Json { prettyPrint = true }.encodeToString(JsonObject.serializer(), vector) + "\n")
     }
 
     @Test

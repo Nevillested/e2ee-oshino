@@ -78,6 +78,7 @@ Drawer {
             SettingsItem { glyph: "🛡"; tint: "#34C759"; label: Ui.t("settings_privacy"); onClicked: privacySheet.open() }
             SettingsItem { glyph: "🔒"; tint: "#5E5CE6"; label: Ui.t("settings_appLock"); value: App.appLock.enabled ? Ui.t("applock_on") : Ui.t("applock_off"); onClicked: lockSheet.open() }
             SettingsItem { glyph: "⇅"; tint: "#0A84FF"; label: Ui.t("transfers_title"); value: App.transfers.length > 0 ? String(App.transfers.length) : ""; onClicked: transfersSheet.open() }
+            SettingsItem { glyph: "⇄"; tint: "#007AFF"; label: Ui.t("settings_dataTransfer"); onClicked: transferSheet.open() }
             SettingsItem { glyph: "🧹"; tint: "#00C7BE"; label: Ui.t("settings_clearCache"); onClicked: cacheSheet.open() }
             SettingsItem { glyph: "ℹ"; tint: "#8E8E93"; label: Ui.t("settings_about"); onClicked: aboutSheet.open() }
             Rectangle { width: parent.width; height: 1; color: Qt.rgba(0.5, 0.5, 0.5, 0.15) }
@@ -280,6 +281,66 @@ Drawer {
 
     // ---------------- передачи, кэш, о приложении ----------------
     TransfersSheet { id: transfersSheet }
+
+    // ---------------- перенос переписки ----------------
+    // экспорт в файл .oshinobu под паролем и импорт из него (как DataTransferDialog.kt)
+    Sheet {
+        id: transferSheet
+        title: Ui.t("transfer_title")
+        Text { text: Ui.t("transfer_body"); color: Ui.c.textMuted; wrapMode: Text.Wrap; width: parent.width }
+        SheetButtons {
+            FlatButton { text: Ui.t("transfer_export"); onClicked: { transferSheet.close(); exportPass.text = ""; exportPass2.text = ""; exportSheet.open() } }
+            FlatButton { text: Ui.t("transfer_import"); onClicked: { transferSheet.close(); importDialog.open() } }
+            FlatButton { text: Ui.t("common_cancel"); primary: false; onClicked: transferSheet.close() }
+        }
+    }
+
+    Sheet {
+        id: exportSheet
+        title: Ui.t("transfer_exportPasswordTitle")
+        Field { id: exportPass; width: parent.width; secret: true; placeholderText: Ui.t("transfer_passwordHint") }
+        Field { id: exportPass2; width: parent.width; secret: true; placeholderText: Ui.t("recovery_confirmPasswordHint") }
+        Text { text: Ui.t("transfer_exportPasswordNote"); color: Ui.c.textMuted; wrapMode: Text.Wrap; width: parent.width; font.pixelSize: 12 }
+        SheetButtons {
+            FlatButton {
+                text: Ui.t("transfer_export")
+                enabled: !App.busy && exportPass.text.length >= 8 && exportPass.text === exportPass2.text
+                onClicked: { exportSheet.close(); exportDialog.open() }
+            }
+            FlatButton { text: Ui.t("common_cancel"); primary: false; onClicked: exportSheet.close() }
+        }
+    }
+    FileDialog {
+        id: exportDialog
+        fileMode: FileDialog.SaveFile
+        defaultSuffix: "oshinobu"
+        nameFilters: [Ui.t("transfer_fileFilter") + " (*.oshinobu)"]
+        // Qt 6.2 (Ubuntu 22.04): предложенное имя — через currentFile (selectedFile там только для чтения)
+        currentFile: App.backupFileUrl()
+        onAccepted: { App.exportBackup(selectedFile, exportPass.text); exportPass.text = ""; exportPass2.text = "" }
+    }
+
+    FileDialog {
+        id: importDialog
+        fileMode: FileDialog.OpenFile
+        nameFilters: [Ui.t("transfer_fileFilter") + " (*.oshinobu)", "* (*)"]
+        onAccepted: { importPass.text = ""; importSheet.file = selectedFile; importSheet.open() }
+    }
+    Sheet {
+        id: importSheet
+        property url file
+        title: Ui.t("transfer_importPasswordTitle")
+        Field { id: importPass; width: parent.width; secret: true; placeholderText: Ui.t("transfer_passwordHint") }
+        Text { text: Ui.t("transfer_importNote"); color: Ui.c.textMuted; wrapMode: Text.Wrap; width: parent.width; font.pixelSize: 12 }
+        SheetButtons {
+            FlatButton {
+                text: Ui.t("transfer_import")
+                enabled: !App.busy && importPass.text.length > 0
+                onClicked: { App.importBackup(importSheet.file, importPass.text); importPass.text = ""; importSheet.close() }
+            }
+            FlatButton { text: Ui.t("common_cancel"); primary: false; onClicked: importSheet.close() }
+        }
+    }
 
     Sheet {
         id: cacheSheet

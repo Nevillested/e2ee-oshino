@@ -14,6 +14,7 @@ add_library(oshinobu_core STATIC
     src/storage/Stores.cpp
     src/storage/StoredMessage.cpp
     src/storage/ChatStore.cpp
+    src/storage/Backup.cpp
     src/service/Infra.cpp
     src/service/Messaging.cpp
     src/service/MessageRouter.cpp
@@ -52,3 +53,8 @@ add_test(NAME protocol_vectors COMMAND protocol_vectors_test)
 add_executable(storage_test tests/StorageTest.cpp)
 target_link_libraries(storage_test PRIVATE oshinobu_core Qt6::Test)
 add_test(NAME storage COMMAND storage_test)
+
+add_executable(backup_test tests/BackupTest.cpp)
+target_link_libraries(backup_test PRIVATE oshinobu_core Qt6::Test)
+target_compile_definitions(backup_test PRIVATE VECTORS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/vectors")
+add_test(NAME backup COMMAND backup_test)

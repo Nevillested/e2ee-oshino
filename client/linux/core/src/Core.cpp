@@ -137,6 +137,38 @@ Task<void> Core::syncBlocked(QString token) {
                                 QSet<QString>(blocked->blockingMe.begin(), blocked->blockingMe.end()));
 }
 
+Task<QByteArray> Core::exportBackup(QString password) {
+    const auto login = session.login();
+    if (!login) throw BackupError(BackupError::Kind::Corrupted);
+    const QByteArray json = QJsonDocument(ChatBackup::buildPayload(chats, *login, session.accountId(), QDateTime::currentMSecsSinceEpoch()))
+                                .toJson(QJsonDocument::Compact);
+    // ключ из пароля считается ~секунду — не в главном потоке
+    auto job = [json, password] { return BackupFile::seal(json, password); };
+    const QByteArray file = co_await runInThread(job);
+    log(QStringLiteral("Backup exported bytes=%1").arg(file.size()));
+    co_return file;
+}
+
+Task<ChatBackup::ImportResult> Core::importBackup(QByteArray file, QString password) {
+    auto job = [file, password] { return BackupFile::open(file, password); };
+    const QByteArray plain = co_await runInThread(job);
+    QJsonObject payload;
+    try {
+        payload = json::parseObject(plain);
+    } catch (const std::runtime_error &) {
+        throw BackupError(BackupError::Kind::Corrupted);
+    }
+    const ChatBackup::ImportResult result = ChatBackup::apply(chats, session.login(), session.accountId(), payload);
+    log(QStringLiteral("Backup imported chats=%1 messages=%2").arg(result.chats).arg(result.messages));
+    if (const auto token = session.token()) {
+        const QString t = *token;
+        const QStringList muted = co_await api.getMutedChats(t);
+        chats.syncMutedFromServer(QSet<QString>(muted.begin(), muted.end()));
+        co_await syncBlocked(t);
+    }
+    co_return result;
+}
+
 Task<void> Core::reloadMyAccount() {
     const auto token = session.token();
     if (!token) co_return;
