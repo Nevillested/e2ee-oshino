@@ -20,6 +20,7 @@ struct SettingsTab: View {
                 item(.textFields, 0x5AC8FA, "settings_fontSize") { FontSizeDialog() }
                 item(.oPrivacyTip, 0x34C759, "settings_privacy") { PrivacyDialog() }
                 item(.oPhonelinkLock, 0x5E5CE6, "settings_appLock") { AppLockSettingsDialog() }
+                item(.oImportExport, 0x007AFF, "settings_dataTransfer") { DataTransferDialog() }
                 SettingsItem(icon: .cleaningServices, tint: Color(hex: 0x00C7BE), title: "settings_clearCache") { clearCache() }
                 item(.oInfo, 0x8E8E93, "settings_about") { AboutDialog() }
                 item(.logout, 0xFF3B30, "settings_logout", danger: true) { LogoutDialog() }

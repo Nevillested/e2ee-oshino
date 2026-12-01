@@ -99,6 +99,7 @@ enum MaterialIcon: String {
     case oFolderZip = "Oeb2c"
     case oHideImage = "Of022"
     case oImage = "Oe3f4"
+    case oImportExport = "Oe0c3"
     case oInfo = "Oe88e"
     case oLanguage = "Oe894"
     case oLock = "Oe897"

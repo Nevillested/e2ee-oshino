@@ -526,13 +526,21 @@ Play готов обновить (проверка при входе и кажд
     регистрации — с самого начала): Android при сборке обрезает пробелы по краям строк ресурсов. Пробелы теперь
     добавляются в коде (`AuthScreens`), в ресурсах — без пробелов по краям.
   - Плюс из `+78`-хвоста: блок согласия по центру, роутер запоминает устройство отправителя входящего сообщения.
-- [ ] **Перенос переписки (2026-11-30) — Android: собрано в `1.0.3+80`, в закрытое тестирование (пользоваться только на тестовом аккаунте `test`, Pixel 3 и эмулятор); iOS и Linux — не начато.**
+- [ ] **Перенос переписки (2026-11-30) — Android: `1.0.3+80`, проверено 2026-12-01 на `test` (экспорт на Pixel 3 → импорт на эмуляторе: 3 чата, текст и видеосообщение из буфера Москвы), переводится из закрытого теста в продакшн; iOS: `1.0.1 (11)` загружено в App Store Connect 2026-12-01; Linux: код готов, НЕ собран (на Mac нет Qt) — собрать и прогнать `backup_test` на Linux.**
   Настройки → «Перенос переписки»: экспорт всех чатов в файл `.oshinobu` под паролем и импорт его на другом
   телефоне под тем же аккаунтом (объединение с местными чатами по id сообщения). Формат один на все клиенты —
   `client/BACKUP_FORMAT.md` (PBKDF2-SHA256 600k + AES-256-GCM, сжатый JSON). Медиа — ссылкой с ключом файла,
   ключи аккаунта/устройства и неотправленное не переносятся. Ядро: `core/backup/` (`BackupFile`, `ChatBackup`),
-  `ChatStore.exportChats/importChat`, тесты `BackupTest`; экран — `DataTransferDialog`. На телефоне не проверено
-  (проверять на тестовом аккаунте, не на боевом).
+  `ChatStore.exportChats/importChat`, тесты `BackupTest`; экран — `DataTransferDialog`. На боевом аккаунте
+  (g1ts0) не проверять.
+  - Общий вектор `vectors/backup_v1.json` (файл от Android, пароль в NFD — проверка приведения к NFC): копии в
+    iOS `Tests/OshinobuCoreTests/Resources/` и Linux `core/tests/vectors/`; iOS его открывает с тем же результатом.
+  - iOS: `OshinobuCore/Backup/` (`BackupFile`, `ChatBackup`; PBKDF2 — CommonCrypto, DEFLATE — `NSData .zlib`),
+    `ChatStore.importChat`, `BackupTests`; экран `DataTransferDialog.swift` (окна «Файлы»), пункт в настройках.
+  - Linux: `core/src/storage/Backup.{h,cpp}` (OpenSSL PBKDF2, zlib raw), `ChatStore::importChat`,
+    `Core::exportBackup/importBackup`, `core/tests/BackupTest.cpp` (ctest `backup`); `AppModel` + окна в `SettingsDialog.qml`.
+  - Эмулятор для проверки: SDK `emulator` + `system-images;android-35;google_apis;arm64-v8a`, AVD `oshinobu-test`
+    в `/Volumes/mac_data/Android/avd` (запуск — с `ANDROID_AVD_HOME=/Volumes/mac_data/Android/avd`).
 - [x] **iOS `1.0.0 (10)` — одобрено Apple и опубликовано в App Store 2026-11-30.** 
 - [ ] **iOS `1.0.0 (10)` (2026-11-27) — жалоба в чате, начатом собеседником, падала с `error.notSignedIn`; загружено в TestFlight. Android/Linux — то же в ядре, не собрано (Android — в `+79`).**
   Входящее сообщение не записывало устройство отправителя в чат: у чата, который начал собеседник (бот `demo`

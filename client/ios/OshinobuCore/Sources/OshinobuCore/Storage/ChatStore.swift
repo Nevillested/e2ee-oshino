@@ -443,6 +443,57 @@ public final class ChatStore: @unchecked Sendable {
         notify()
     }
 
+    // MARK: - перенос переписки (Backup/ChatBackup.swift)
+
+    /// Все видимые чаты с историей — для файла переноса.
+    public func exportChats() -> [(ChatSummary, [StoredMessage])] {
+        knownPeers().map { ($0, messages($0.peerLogin)) }
+    }
+
+    /**
+     * Чат из файла переноса — объединение с тем, что уже есть на телефоне: сообщения
+     * с тем же id не дублируются (остаётся местная версия), удалённые здесь
+     * (надгробия) не возвращаются. Настройки чата из файла заполняют только пустые
+     * местные; непрочитанных прибавляется не больше, чем новых входящих (повторный
+     * импорт ничего не удваивает). Возвращает число добавленных сообщений.
+     */
+    @discardableResult
+    public func importChat(_ imported: ChatSummary, _ incoming: [StoredMessage]) -> Int {
+        let login = imported.peerLogin
+        let added: Int = lock.sync {
+            let local = messages(login)
+            let have = Set(local.map(\.messageId))
+            let stones = Set(tombstones(login))
+            var seen = Set<String>()
+            let fresh = incoming.filter { !have.contains($0.messageId) && !stones.contains($0.messageId) && seen.insert($0.messageId).inserted }
+            // стабильная сортировка по времени
+            let merged = (local + fresh).enumerated().sorted { ($0.element.timestamp, $0.offset) < ($1.element.timestamp, $1.offset) }.map(\.element)
+            if !fresh.isEmpty { writeMessages(login, merged) }
+
+            var peers = readPeers()
+            let i = peers.firstIndex { $0.peerLogin == login } ?? {
+                peers.append(ChatSummary(peerLogin: login))
+                return peers.count - 1
+            }()
+            let ids = Set(merged.map(\.messageId))
+            if peers[i].lastKnownAccountId == nil { peers[i].lastKnownAccountId = imported.lastKnownAccountId }
+            if peers[i].lastKnownDeviceId == nil { peers[i].lastKnownDeviceId = imported.lastKnownDeviceId }
+            if peers[i].chatPinnedAt == nil { peers[i].chatPinnedAt = imported.chatPinnedAt }
+            if peers[i].pinnedMessageId == nil, let pinned = imported.pinnedMessageId, ids.contains(pinned) { peers[i].pinnedMessageId = pinned }
+            peers[i].unreadCount += min(imported.unreadCount, fresh.filter { !$0.isMine }.count)
+            if let last = merged.last {
+                peers[i].lastMessage = Self.previewMarker(last)
+                peers[i].lastTimestamp = last.timestamp
+                peers[i].lastMessageIsMine = last.isMine
+                peers[i].lastMessageIsRead = last.isMine && last.status == MessageStatus.read
+            }
+            writePeers(peers)
+            return fresh.count
+        }
+        notify()
+        return added
+    }
+
     /// Выход из аккаунта — вся история стирается.
     public func wipeAll() {
         lock.sync {

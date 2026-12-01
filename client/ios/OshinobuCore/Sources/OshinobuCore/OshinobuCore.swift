@@ -94,6 +94,11 @@ public final class OshinobuCore: @unchecked Sendable {
     public let myAccount: MyAccount
     public let wallpapers: Wallpapers
     public let stickers: Stickers
+    /// Перенос переписки в файл и из файла; после импорта — мьюты и блокировки с сервера.
+    public private(set) lazy var backup = ChatBackup(chats: chats, session: session, afterImport: { [weak self] in
+        guard let self, let token = self.session.token else { return }
+        await self.syncFromServer(token: token)
+    })
 
     /// Сессия запущена и не завершена.
     public let sessionActive = StateValue(false)
