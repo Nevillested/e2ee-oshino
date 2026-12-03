@@ -13,6 +13,9 @@ import Foundation
 public final class ChatStore: @unchecked Sendable {
     /** Логин чата «Заметки» первой версии клиента — скрыт. */
     public static let legacyNotesLogin = "__notes__"
+
+    /// Id записи о звонке в чате: у обеих сторон одинаковый — по call_id.
+    public static func callLogId(_ callId: String) -> String { "call_\(callId)" }
     private static let maxTombstones = 500
     /// Маркер системного превью (переводится при показе — см. [decodePreview]).
     static let previewMark = "\u{E000}"
@@ -163,7 +166,7 @@ public final class ChatStore: @unchecked Sendable {
     public func addCallLog(_ login: String, direction: String, outcome: String, timestamp: Int64, durationSeconds: Int64? = nil,
                            accountId: String? = nil, incrementUnread: Bool = false, callId: String? = nil) {
         let answered = outcome == "answered"
-        var m = StoredMessage(messageId: callId.map { "call_\($0)" } ?? "call_\(timestamp)_\(direction)", text: "", isMine: direction == "outgoing", timestamp: timestamp)
+        var m = StoredMessage(messageId: callId.map(Self.callLogId) ?? "call_\(timestamp)_\(direction)", text: "", isMine: direction == "outgoing", timestamp: timestamp)
         m.isCallLog = true
         m.callDirection = direction
         m.callOutcome = outcome

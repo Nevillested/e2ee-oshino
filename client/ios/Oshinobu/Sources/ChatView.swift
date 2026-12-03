@@ -67,6 +67,7 @@ struct ChatView: View {
     @EnvironmentObject private var forwardDraft: ForwardDraft
     @EnvironmentObject private var playback: PlaybackCoordinator
     @Environment(\.navBack) private var navBack
+    @Environment(\.scenePhase) private var scenePhase
     let peer: ChatSummary
     @StateObject private var media: ChatMedia
     @State private var messages: [StoredMessage] = []
@@ -152,6 +153,10 @@ struct ChatView: View {
         // пока палец занят превью стикера или протяжкой выбора, свайп назад не перехватывает его
         .onChange(of: stickerPreview != nil || dragSelectAt != nil) { _, busy in nav.swipeBlocked = busy }
         .task { await follow() }
+        // вернулись к открытому чату — пришедшее, пока его не было видно, прочитано только сейчас
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { Task { await model.core.markChatRead(current) } }
+        }
         .task { await followPresence() }
         .task { await followWallpaper() }
         .sheet(isPresented: Binding(get: { sharing != nil }, set: { if !$0 { sharing = nil } })) {
@@ -781,12 +786,19 @@ struct ChatView: View {
     /// Лента перечитывается по любому изменению в хранилище; видимый чат — прочитан.
     private func follow() async {
         reload()
-        await model.core.markChatRead(current)
+        await markReadIfVisible()
         if let deviceId = current.lastKnownDeviceId { model.core.ws.subscribePresence(deviceId) }
         for await _ in model.core.chats.changes.stream() {
             reload()
-            await model.core.markChatRead(current)
+            await markReadIfVisible()
         }
+    }
+
+    /// Прочитано — только то, что человек видит: свёрнутое приложение ещё ~30 с на связи
+    /// и получает сообщения, но читать их некому (2026-12-03). Вернулся — см. onChange(scenePhase).
+    private func markReadIfVisible() async {
+        guard model.isForeground else { return }
+        await model.core.markChatRead(current)
     }
 
     /// Обои этого чата (с сервера, кэш на диске); сменились — перерисовать.

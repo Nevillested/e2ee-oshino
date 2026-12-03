@@ -2,12 +2,19 @@ import Foundation
 
 /// Побочные эффекты входящих, зависящие от платформы.
 public protocol RouterHost: AnyObject, Sendable {
-    /// Логин чата, открытого прямо сейчас на экране (или nil).
+    /// Логин открытого чата (или nil) — даже если приложение свёрнуто.
     var openChatPeerLogin: String? { get }
     var isAppInForeground: Bool { get }
     func playMessageSound()
     /// Общее уведомление "новое сообщение" без содержимого — когда приложение свёрнуто.
     func showBackgroundMessageNotification()
+}
+
+public extension RouterHost {
+    /// Чат, который человек видит прямо сейчас: открыт и приложение на экране.
+    /// Только он считается прочитанным; открытый, но свёрнутый — нет (iPhone ещё
+    /// ~30 с после сворачивания на связи и получает сообщения).
+    var visibleChatPeerLogin: String? { isAppInForeground ? openChatPeerLogin : nil }
 }
 
 public struct IncomingReaction: Sendable { public let peerLogin: String; public let messageId: String }
@@ -128,16 +135,24 @@ public final class MessageRouter: @unchecked Sendable {
             log.log("Router DROP from=\(sender) reason=resolve-owner-failed")
             return
         }
-        let chatIsOpen = host?.openChatPeerLogin == owner.login
+        let chatIsOpen = host?.visibleChatPeerLogin == owner.login
+        // пропущенный, который у нас уже записан (звонок звонил здесь) — ни записи, ни уведомления
+        let alert = !Self.silentTypes.contains(inner.type) && !isKnownCall(owner.login, inner)
         await apply(inner, owner, chatIsOpen)
         // устройство собеседника — с его же сообщения: чат, начатый им, иначе не знал, куда
         // отвечать и на кого жаловаться (жалоба падала с error.notSignedIn)
         chats.setLastKnownDeviceId(owner.login, deviceId: sender)
         ack(deliveryId)
-        if !chatIsOpen, !Self.silentTypes.contains(inner.type), !chats.isChatMuted(owner.login) {
+        if !chatIsOpen, alert, !chats.isChatMuted(owner.login) {
             host?.playMessageSound()
             if host?.isAppInForeground == false { host?.showBackgroundMessageNotification() }
         }
+    }
+
+    /// "Пропущенный звонок" о звонке, уже записанном в чате (тот же call_id).
+    private func isKnownCall(_ login: String, _ inner: InnerMessage) -> Bool {
+        guard inner.type == MessageType.callMissed, let callId = inner.bodyJSON()["call_id"]?.string else { return false }
+        return chats.messages(login).contains { $0.messageId == ChatStore.callLogId(callId) }
     }
 
     // MARK: - расшифровка и самолечение
@@ -359,7 +374,7 @@ public final class MessageRouter: @unchecked Sendable {
         if requireKnownHistory && decrypted == nil { return }
         guard let owner = await resolveOwner(d) else { return }
         chats.addUndecryptableNotice(owner.login, id: "undecryptable_\(nonce)", timestamp: now(), accountId: owner.accountId,
-                                     incrementUnread: host?.openChatPeerLogin != owner.login)
+                                     incrementUnread: host?.visibleChatPeerLogin != owner.login)
     }
 
     // MARK: - владелец устройства

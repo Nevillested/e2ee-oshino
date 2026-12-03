@@ -487,7 +487,7 @@ public actor CallManager {
                 log.log("CallManager peer briefly offline — signal kept by the server, call continues")
                 return
             }
-            if state.value != .idle { await resetLocal(peerWasUnavailable: true) }
+            if state.value != .idle { await resetLocal() }
             return
         }
         guard let sender = envelope["sender_device_id"]?.string else {
@@ -604,7 +604,7 @@ public actor CallManager {
             _ = await send("call_cancel", [:])
             status.value = "call.noAnswer"
             try? await Task.sleep(for: endReasonDelay)
-            await resetLocal(peerWasUnavailable: true)
+            await resetLocal()
         } else {
             await resetLocal()
         }
@@ -630,7 +630,7 @@ public actor CallManager {
         await resetLocal()
     }
 
-    private func resetLocal(peerWasUnavailable: Bool = false) async {
+    private func resetLocal() async {
         guard state.value != .idle || rtc != nil else { return }
         // ответили, а звук так и не соединился — собеседники друг друга не услышали
         if state.value == .connected && connectedAt.value == nil { problem("call ended before media connected") }
@@ -640,7 +640,7 @@ public actor CallManager {
         iceRecovery = nil
         mediaConnectTimer?.cancel()
         mediaConnectTimer = nil
-        await logCall(peerWasUnavailable: peerWasUnavailable)
+        await logCall()
         rtc?.close()
         rtc = nil
         pendingOfferSdp = nil
@@ -654,8 +654,8 @@ public actor CallManager {
         setState(.idle)
     }
 
-    /// Запись о звонке в чат; недоступному собеседнику — "пропущенный звонок".
-    private func logCall(peerWasUnavailable: Bool) async {
+    /// Запись о звонке в чат; собеседнику, не ответившему на наш, — "пропущенный звонок".
+    private func logCall() async {
         guard let p = peer.value, let started = startedAt else { return }
         startedAt = nil
         let connected = connectedAt.value
@@ -663,8 +663,11 @@ public actor CallManager {
         guard let token = session.token, let owner = await api.getDeviceOwnerInfo(token: token, deviceId: p.deviceId) else { return }
         chats.addCallLog(owner.login, direction: isOutgoing ? "outgoing" : "incoming", outcome: outcome, timestamp: started,
                          durationSeconds: connected.map { (now() - $0) / 1000 }, accountId: owner.accountId, callId: currentCallId)
-        if peerWasUnavailable && isOutgoing {
-            // обычное (не тихое) сообщение — с пушем, чтобы собеседник узнал о звонке
+        if isOutgoing && outcome == "no_answer" {
+            // Обычное (не тихое) сообщение — с пушем: собеседник узнает о звонке, даже если пуш
+            // звонка до него не дошёл или опоздал (Android в глубоком сне придерживает пуши,
+            // 2026-12-03). Звонок, который у него звонил, он уже записал сам — по call_id запись
+            // не задвоится, уведомления не будет (MessageRouter).
             try? await messenger.send(to: p.deviceId, .missedCall(calledAt: started, callId: currentCallId), trackStatus: false)
         }
     }
