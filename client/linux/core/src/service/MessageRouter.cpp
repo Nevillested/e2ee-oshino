@@ -6,6 +6,7 @@
 #include "support/Log.h"
 
 #include <QDateTime>
+#include <algorithm>
 #include <QSet>
 #include <QUuid>
 
@@ -110,11 +111,13 @@ Task<void> MessageRouter::process(QString senderDeviceId, QJsonObject envelope, 
         co_return;
     }
     const bool chatIsOpen = host_.openChatPeerLogin() == owner->login;
+    // пропущенный, который у нас уже записан (звонок звонил здесь) — ни записи, ни уведомления
+    const bool alert = !silentTypes().contains(inner->type) && !isKnownCall(owner->login, *inner);
     apply(*inner, *owner, chatIsOpen);
     // устройство собеседника — с его же сообщения: чат, начатый им, иначе его не знал (как на Android/iOS)
     chats_.setLastKnownDeviceId(owner->login, senderDeviceId);
     ack(deliveryId);
-    if (!chatIsOpen && !silentTypes().contains(inner->type) && !chats_.isChatMuted(owner->login)) {
+    if (!chatIsOpen && alert && !chats_.isChatMuted(owner->login)) {
         host_.playMessageSound();
         if (!host_.isAppInForeground()) {
             const auto peer = chats_.peer(owner->login);
@@ -349,6 +352,15 @@ Task<std::optional<DeviceOwnerRef>> MessageRouter::resolveOwner(QString deviceId
     if (!info) co_return std::nullopt;
     peerAccounts_.save(deviceId, info->accountId);
     co_return *ownerCache_.insert(deviceId, DeviceOwnerRef{info->accountId, info->login});
+}
+
+bool MessageRouter::isKnownCall(const QString &login, const InnerMessage &inner) {
+    if (inner.type != MessageType::CallMissed) return false;
+    const auto callId = json::optString(inner.bodyJson(), "call_id");
+    if (!callId) return false;
+    const QString id = ChatStore::callLogId(*callId);
+    const auto list = chats_.messages(login);
+    return std::any_of(list.begin(), list.end(), [&](const StoredMessage &m) { return m.messageId == id; });
 }
 
 void MessageRouter::apply(const InnerMessage &inner, const DeviceOwnerRef &owner, bool chatIsOpen) {

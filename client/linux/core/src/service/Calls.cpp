@@ -379,7 +379,7 @@ Task<void> CallManager::handleSignal(QJsonObject envelope) {
             log("CallManager peer briefly offline — signal kept by the server, call continues");
             co_return;
         }
-        if (state_ != CallState::Idle) co_await resetLocal(true);
+        if (state_ != CallState::Idle) co_await resetLocal();
         co_return;
     }
     const auto sender = json::optString(envelope, "sender_device_id");
@@ -484,7 +484,7 @@ Task<void> CallManager::ringTimeout(std::optional<QString> callId, CallState rin
         co_await send("call_cancel", QJsonObject());
         setStatus("call.noAnswer");
         co_await delay{EndReasonDelayMs};
-        co_await resetLocal(true);
+        co_await resetLocal();
     } else {
         co_await resetLocal();
     }
@@ -517,12 +517,12 @@ Task<void> CallManager::endWithReason(QString reasonKey) {
     co_await resetLocal();
 }
 
-Task<void> CallManager::resetLocal(bool peerWasUnavailable) {
+Task<void> CallManager::resetLocal() {
     if (state_ == CallState::Idle && !rtc_) co_return;
     if (state_ == CallState::Connected && !connectedAt_) reportProblem("call ended before media connected");
     ++ringGeneration_;
     ++mediaGeneration_;
-    co_await logCall(peerWasUnavailable);
+    co_await logCall();
     if (rtc_) rtc_->close();
     rtc_.reset();
     pendingOfferSdp_.reset();
@@ -538,7 +538,7 @@ Task<void> CallManager::resetLocal(bool peerWasUnavailable) {
     setState(CallState::Idle);
 }
 
-Task<void> CallManager::logCall(bool peerWasUnavailable) {
+Task<void> CallManager::logCall() {
     if (!peer_ || !startedAt_) co_return;
     const QString peerDeviceId = peer_->deviceId;
     const qint64 started = *startedAt_;
@@ -553,7 +553,10 @@ Task<void> CallManager::logCall(bool peerWasUnavailable) {
         if (!owner) co_return;
         chats_.addCallLog(owner->login, isOutgoing_ ? "outgoing" : "incoming", outcome, started,
                           connected ? std::optional((now() - *connected) / 1000) : std::nullopt, owner->accountId, false, callId);
-        if (peerWasUnavailable && isOutgoing_) {
+        // Обычное (не тихое) сообщение — с пушем: собеседник узнает о звонке, даже если пуш звонка
+        // до него не дошёл или опоздал (2026-12-03). Звонок, который у него звонил, он записал сам —
+        // по call_id запись не задвоится, уведомления не будет (MessageRouter).
+        if (isOutgoing_ && outcome == QLatin1String("no_answer")) {
             const InnerMessage missed = InnerMessage::missedCall(started, callId);
             co_await messenger_.send(peerDeviceId, missed, std::nullopt, false, false);
         }

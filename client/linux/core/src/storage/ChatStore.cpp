@@ -221,7 +221,7 @@ void ChatStore::addCallLog(const QString &peerLogin, const QString &direction, c
                            const std::optional<QString> &callId) {
     const bool answered = outcome == "answered";
     StoredMessage m;
-    m.messageId = callId ? "call_" + *callId : QStringLiteral("call_%1_%2").arg(timestamp).arg(direction);
+    m.messageId = callId ? callLogId(*callId) : QStringLiteral("call_%1_%2").arg(timestamp).arg(direction);
     m.isMine = direction == "outgoing";
     m.timestamp = timestamp;
     m.isCallLog = true;

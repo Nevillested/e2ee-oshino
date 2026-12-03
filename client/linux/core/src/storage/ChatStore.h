@@ -32,6 +32,8 @@ public:
     static QString previewMarker(const StoredMessage &m);
     /// Маркер превью → текст; [tr] переводит ключ ("media.photo" → «Фото»).
     static QString decodePreview(const QString &raw, const std::function<QString(const QString &)> &tr);
+    /// Id записи о звонке в чате: у обеих сторон одинаковый — по call_id.
+    static QString callLogId(const QString &callId) { return "call_" + callId; }
 
     QList<StoredMessage> messages(const QString &peerLogin);
     std::optional<StoredMessage> message(const QString &peerLogin, const QString &messageId);

@@ -133,8 +133,8 @@ private:
     Task<void> renegotiate();
     Task<void> flushPendingCandidates();
     Task<void> endWithReason(QString reasonKey);
-    Task<void> resetLocal(bool peerWasUnavailable = false);
-    Task<void> logCall(bool peerWasUnavailable);
+    Task<void> resetLocal();
+    Task<void> logCall();
     Task<void> resolvePeer();
     Task<void> ringTimeout(std::optional<QString> callId, CallState ringing);
     Task<void> mediaConnectTimeout(std::optional<QString> callId);

@@ -74,6 +74,8 @@ private:
     void rememberDecrypted(const QString &deviceId, const QJsonObject &envelope);
     Task<void> recordUndecryptable(QString deviceId, QJsonObject envelope, bool requireKnownHistory = false);
     void apply(const InnerMessage &inner, const DeviceOwnerRef &owner, bool chatIsOpen);
+    /// "Пропущенный звонок" о звонке, уже записанном в чате (тот же call_id).
+    bool isKnownCall(const QString &login, const InnerMessage &inner);
     void ack(const QString &deliveryId);
 
     WebSocketClient &ws_;
