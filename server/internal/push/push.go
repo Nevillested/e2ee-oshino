@@ -5,6 +5,7 @@ import (
 	"log"
 	"os"
 	"sync"
+	"time"
 
 	firebase "firebase.google.com/go/v4"
 	"firebase.google.com/go/v4/messaging"
@@ -28,6 +29,13 @@ const (
 	TypeCallCancel PushType = "call_cancel"
 	TypeCall       PushType = "call"
 )
+
+// CallPushTTL — сколько живёт пуш звонка (и его отмены) у FCM и APNs. Опоздавший
+// дольше пуш бесполезен и вреден: звонящий уже положил трубку, а телефон
+// получателя просыпается и зажигает экран впустую (Pixel 7 Pro 2026-12-03:
+// Android в глубоком сне доставил пуш звонка через 4–6 минут). Не доставили
+// за это время — о звонке скажет "пропущенный звонок" от звонящего.
+const CallPushTTL = 60 * time.Second
 
 var (
 	clientOnce sync.Once
@@ -69,16 +77,16 @@ func getClient(ctx context.Context) *messaging.Client {
 // устройства. extra — дополнительные поля данных (например, call_id — сам
 // по себе он ничего не выдаёт о собеседнике/содержимом, зато позволяет
 // клиенту без подключения к WebSocket отклонить именно этот звонок с
-// кнопки в уведомлении). Ошибки логируются, но никогда не возвращаются
-// наружу — недоставленный push не должен ронять основной поток (постановку
-// сообщения в очередь, обработку сигнала звонка и т.д.).
-func SendDataPush(ctx context.Context, token string, pushType PushType, extra map[string]string) {
+// кнопки в уведомлении). Ошибка возвращается только для журнала — недоставленный
+// push не должен ронять основной поток (постановку сообщения в очередь,
+// обработку сигнала звонка и т.д.). Без настроенного FCM — ("", nil).
+func SendDataPush(ctx context.Context, token string, pushType PushType, extra map[string]string) (string, error) {
 	if token == "" {
-		return
+		return "", nil
 	}
 	c := getClient(ctx)
 	if c == nil {
-		return
+		return "", nil
 	}
 
 	data := map[string]string{"type": string(pushType)}
@@ -96,8 +104,10 @@ func SendDataPush(ctx context.Context, token string, pushType PushType, extra ma
 			Priority: "high",
 		},
 	}
-
-	if _, err := c.Send(ctx, msg); err != nil {
-		log.Printf("push: ошибка отправки push (%s): %v", pushType, err)
+	if pushType == TypeCall || pushType == TypeCallCancel {
+		ttl := CallPushTTL
+		msg.Android.TTL = &ttl
 	}
+
+	return c.Send(ctx, msg)
 }

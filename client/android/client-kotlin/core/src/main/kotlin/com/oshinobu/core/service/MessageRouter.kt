@@ -40,9 +40,15 @@ import java.util.concurrent.ConcurrentHashMap
 
 /** Побочные эффекты входящих, которые зависят от платформы. */
 interface RouterHost {
-    /** Логин чата, открытого прямо сейчас на экране (или null). */
+    /** Логин открытого чата (или null) — даже если приложение свёрнуто или экран погас. */
     val openChatPeerLogin: String?
     val isAppInForeground: Boolean
+
+    /**
+     * Чат, который человек видит прямо сейчас: открыт и приложение на экране.
+     * Только он считается прочитанным; открытый, но свёрнутый — нет.
+     */
+    val visibleChatPeerLogin: String? get() = openChatPeerLogin.takeIf { isAppInForeground }
     fun playMessageSound()
     /** Общее уведомление "новое сообщение" без содержимого — когда приложение свёрнуто. */
     fun showBackgroundMessageNotification()
@@ -165,17 +171,26 @@ class MessageRouter(
             log.log("Router DROP from=$senderDeviceId reason=resolve-owner-failed")
             return
         }
-        val chatIsOpen = host.openChatPeerLogin == owner.login
+        val chatIsOpen = host.visibleChatPeerLogin == owner.login
+        // пропущенный, который у нас уже записан (звонок звонил здесь) — ни записи, ни уведомления
+        val alert = inner.type !in SILENT_TYPES && !isKnownCall(owner.login, inner)
         apply(inner, owner, chatIsOpen)
         // устройство собеседника — с его же сообщения: чат, начатый им, иначе его не знал
         // (iOS: жалоба падала с error.notSignedIn; бот не мог ответить)
         chats.setLastKnownDeviceId(owner.login, senderDeviceId)
         ack(deliveryId)
 
-        if (!chatIsOpen && inner.type !in SILENT_TYPES && !chats.isChatMuted(owner.login)) {
+        if (!chatIsOpen && alert && !chats.isChatMuted(owner.login)) {
             host.playMessageSound()
             if (!host.isAppInForeground) host.showBackgroundMessageNotification()
         }
+    }
+
+    /** "Пропущенный звонок" о звонке, уже записанном в чате (тот же call_id). */
+    private suspend fun isKnownCall(login: String, inner: InnerMessage): Boolean {
+        if (inner.type != MessageType.CALL_MISSED) return false
+        val callId = inner.bodyJson().optString("call_id") ?: return false
+        return chats.getMessages(login).any { it.messageId == ChatStore.callLogId(callId) }
     }
 
     // ---------------- расшифровка и самолечение ----------------
@@ -454,7 +469,7 @@ class MessageRouter(
         val owner = resolveOwner(deviceId) ?: return
         chats.addUndecryptableNotice(
             owner.login, "undecryptable_$nonce", now(), owner.accountId,
-            incrementUnread = host.openChatPeerLogin != owner.login,
+            incrementUnread = host.visibleChatPeerLogin != owner.login,
         )
     }
 

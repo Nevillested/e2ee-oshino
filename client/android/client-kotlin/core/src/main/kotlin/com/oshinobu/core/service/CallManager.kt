@@ -575,7 +575,7 @@ class CallManager(
                 log.log("CallManager peer briefly offline — signal kept by the server, call continues")
                 return
             }
-            if (_state.value != CallState.IDLE) resetLocal(peerWasUnavailable = true)
+            if (_state.value != CallState.IDLE) resetLocal()
             return
         }
         val sender = envelope.optString("sender_device_id")
@@ -696,7 +696,7 @@ class CallManager(
                 send("call_cancel", JsonObject(emptyMap()))
                 _status.value = "call.noAnswer"
                 delay(endReasonDelayMs)
-                resetLocal(peerWasUnavailable = true)
+                resetLocal()
             } else {
                 resetLocal()
             }
@@ -729,7 +729,7 @@ class CallManager(
         resetLocal()
     }
 
-    private suspend fun resetLocal(peerWasUnavailable: Boolean = false) {
+    private suspend fun resetLocal() {
         if (_state.value == CallState.IDLE && rtc == null) return
         // ответили, а звук так и не соединился — собеседники друг друга не услышали
         if (_state.value == CallState.CONNECTED && _connectedAt.value == null) problem("call ended before media connected")
@@ -739,7 +739,7 @@ class CallManager(
         iceRecovery = null
         mediaConnectTimeout?.cancel() // то же
         mediaConnectTimeout = null
-        logCall(peerWasUnavailable)
+        logCall()
         rtc?.close()
         rtc = null
         pendingOfferSdp = null
@@ -755,9 +755,9 @@ class CallManager(
 
     /**
      * Запись о звонке в чат: отвечен (с длительностью), без ответа (исходящий)
-     * или пропущен (входящий). Недоступному собеседнику — "пропущенный звонок".
+     * или пропущен (входящий). Собеседнику, не ответившему на наш, — "пропущенный звонок".
      */
-    private suspend fun logCall(peerWasUnavailable: Boolean) {
+    private suspend fun logCall() {
         val peerDeviceId = _peer.value?.deviceId ?: return
         val started = startedAt ?: return
         startedAt = null
@@ -779,8 +779,11 @@ class CallManager(
                 accountId = owner.accountId,
                 callId = currentCallId,
             )
-            if (peerWasUnavailable && isOutgoing) {
-                // обычное (не тихое) сообщение — с пушем, чтобы собеседник узнал о звонке
+            if (isOutgoing && outcome == "no_answer") {
+                // Обычное (не тихое) сообщение — с пушем: собеседник узнает о звонке, даже если
+                // пуш звонка до него не дошёл или опоздал (Android в глубоком сне придерживает
+                // пуши, 2026-12-03). Звонок, который у него звонил, он уже записал сам — по
+                // call_id запись не задвоится, уведомления не будет (MessageRouter).
                 messenger.send(peerDeviceId, InnerMessage.missedCall(started, currentCallId), trackStatus = false)
             }
         } catch (e: CancellationException) {

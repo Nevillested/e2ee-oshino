@@ -9,6 +9,8 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.oshinobu.app.AndroidRouterHost
@@ -35,8 +37,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 
@@ -161,6 +165,16 @@ class ChatViewModel(
             reload()
             core.chats.changes.collect { reload() }
         }
+        viewModelScope.launch {
+            // вернулись к открытому чату (развернули приложение, включили экран) —
+            // всё пришедшее, пока его не было видно, прочитано только сейчас
+            ProcessLifecycleOwner.get().lifecycle.currentStateFlow
+                .map { it.isAtLeast(Lifecycle.State.STARTED) }
+                .distinctUntilChanged()
+                .drop(1)
+                .filter { it }
+                .collect { markVisibleRead() }
+        }
         viewModelScope.launch { snapshotFlow { input.text.toString() }.drop(1).collect(::notifyTyping) }
         viewModelScope.launch { core.downloads.done.collect { mediaVersion++ } }
         viewModelScope.launch {
@@ -226,6 +240,15 @@ class ChatViewModel(
             muted = it.muted
         }
         loaded = true
+        if (isVisible()) core.chatService.sendReadReceipts(peer, messages)
+    }
+
+    /** Чат на экране: открыт и приложение не свёрнуто, экран не погас. */
+    private fun isVisible() = routerHost.visibleChatPeerLogin == peer.login
+
+    private suspend fun markVisibleRead() {
+        if (!isVisible()) return
+        core.chats.clearUnread(peer.login)
         core.chatService.sendReadReceipts(peer, messages)
     }
 

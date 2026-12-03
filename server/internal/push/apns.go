@@ -37,7 +37,7 @@ const (
 	// Apple принимает JWT не старше часа и не чаще обновления раз в 20 минут.
 	apnsJWTLifetime = 50 * time.Minute
 	// Звонок, не доставленный за это время, показывать уже поздно.
-	apnsCallExpiration = 60 * time.Second
+	apnsCallExpiration = CallPushTTL
 )
 
 // APNsResult — итог отправки. Gone — токен больше не действует (приложение

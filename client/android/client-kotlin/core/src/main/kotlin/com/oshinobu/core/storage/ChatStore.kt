@@ -31,6 +31,9 @@ class ChatStore(private val secure: SecureStore, private val now: () -> Long = S
         private fun messagesKey(peerLogin: String) = "messages:$peerLogin"
         private fun deletedIdsKey(peerLogin: String) = "deleted_ids:$peerLogin"
 
+        /** Id записи о звонке в чате: у обеих сторон одинаковый — по call_id. */
+        fun callLogId(callId: String) = "call_$callId"
+
         /**
          * Превью для списка чатов. Системные подписи (тип медиа, исход звонка)
          * хранятся маркером '<тип>[:<арг>]' и переводятся при показе
@@ -191,7 +194,7 @@ class ChatStore(private val secure: SecureStore, private val now: () -> Long = S
         addMessage(
             peerLogin,
             StoredMessage(
-                messageId = if (callId != null) "call_$callId" else "call_${timestamp}_$direction",
+                messageId = if (callId != null) callLogId(callId) else "call_${timestamp}_$direction",
                 // у звонка нет текста: пузырь рисуется по callOutcome, превью — маркером
                 text = "",
                 isMine = direction == "outgoing",

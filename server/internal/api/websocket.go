@@ -312,8 +312,33 @@ func wakeWithPush(ctx context.Context, queries *db.Queries, toDeviceUUID pgtype.
 	if isPushMuted(ctx, queries, toDeviceUUID, senderDeviceId) {
 		return
 	}
+	if !messagePushes.allow(uuidString(toDeviceUUID)) {
+		return
+	}
 
 	sendPush(ctx, queries, toDeviceUUID, push.TypeMessage, nil)
+}
+
+// recipientAlive — получатель числится на связи и его приложение отвечает
+// на ping: сообщение он заберёт сам (дожим startPendingMessageSweeper), пуш
+// был бы пустым — уведомления по нему не будет. Не ответил — соединение
+// зомби (Android заморозил приложение): убираем его, нужен пуш.
+// Короче wsPingTimeout: живой телефон отвечает за доли секунды, а зомби-соединению
+// пуш нужен быстро — оно уже прождало 5с ack.
+const recipientPingTimeout = 3 * time.Second
+
+func recipientAlive(ctx context.Context, registry *ConnectionRegistry, deviceID string) bool {
+	conn, online := registry.Get(deviceID)
+	if !online {
+		return false
+	}
+	pingCtx, cancel := context.WithTimeout(ctx, recipientPingTimeout)
+	defer cancel()
+	if err := conn.Ping(pingCtx); err != nil {
+		registry.DropZombie(deviceID, conn)
+		return false
+	}
+	return true
 }
 
 // tryLiveDeliverOnce — одна попытка доставить УЖЕ ГАРАНТИРОВАННО
@@ -870,13 +895,14 @@ func NewWebSocketHandler(queries *db.Queries, registry *ConnectionRegistry, acks
 						if err := queries.DeletePendingMessage(r.Context(), pendingID); err != nil {
 							log.Printf("ошибка удаления доставленного сообщения: %v", err)
 						}
+					} else if recipientAlive(r.Context(), registry, NewWSMsgFrom.ToDeviceId) {
+						// на связи, просто не успел подтвердить за 5с — строка лежит в
+						// очереди (см. выше), её довезёт дожим (startPendingMessageSweeper);
+						// пуш пришёл бы в живое приложение и ничего бы не показал
+						log.Printf("сообщение получателю %s не подтверждено за 5с, но он на связи — довезёт дожим, без пуша", NewWSMsgFrom.ToDeviceId)
 					} else {
-						// Не доставлено живьём прямо сейчас (получатель офлайн,
-						// зомби-соединение или просто не успел подтвердить за 5с) —
-						// строка уже надёжно лежит в очереди (см. выше), будим
-						// получателя пушем. Если он на самом деле online, но просто
-						// не успел — периодический дожим (startPendingMessageSweeper)
-						// довезёт это же сообщение ему без ожидания нового коннекта.
+						// получатель офлайн или соединение зомби — строка уже надёжно
+						// лежит в очереди (см. выше), будим получателя пушем
 						log.Printf("сообщение получателю %s не доставлено живьём, остаётся в очереди", NewWSMsgFrom.ToDeviceId)
 						wakeWithPush(r.Context(), queries, toDeviceUUID, DeviceID, NewWSMsgFrom.Silent)
 					}
@@ -939,6 +965,12 @@ func NewWebSocketHandler(queries *db.Queries, registry *ConnectionRegistry, acks
 							registry.DropZombie(NewWSMsgFrom.ToDeviceId, ConnReceiver)
 						}
 					}
+				}
+
+				if delivered {
+					log.Printf("звонок %s: %s → %s, доставлен живьём", callPayload.CallID, DeviceID, NewWSMsgFrom.ToDeviceId)
+				} else {
+					log.Printf("звонок %s: %s → %s, получатель не на связи — ждём его до %s, будим пушем", callPayload.CallID, DeviceID, NewWSMsgFrom.ToDeviceId, callRingTTL)
 				}
 
 				if !delivered {
