@@ -23,6 +23,8 @@ final class CallController: NSObject, CXProviderDelegate, @unchecked Sendable {
     /// Его offer по WebSocket ещё не пришёл — ядро о звонке пока не знает.
     private var awaitingOffer = false
     private var pushedTimeout: Task<Void, Never>?
+    /// Звук звонка включён нами, а не CallKit (он отказал) — выключать тоже нам.
+    private var manualAudio = false
     /// Сколько ждать offer после пуша: связь поднимается не мгновенно, но звонящий
     /// дольше двух минут не ждёт.
     private static let pushedOfferWait: Duration = .seconds(30)
@@ -50,7 +52,9 @@ final class CallController: NSObject, CXProviderDelegate, @unchecked Sendable {
             for await state in calls.state.stream() {
                 guard let self else { return }
                 switch state {
-                case .idle: self.endSystemCall()
+                case .idle:
+                    self.endSystemCall()
+                    self.deactivateManualAudio()
                 case .incomingRinging:
                     // offer звонка из пуша пришёл: ядро ведёт звонок, ждать больше нечего
                     if self.awaitingOffer {
@@ -76,12 +80,56 @@ final class CallController: NSObject, CXProviderDelegate, @unchecked Sendable {
 
     /// Исходящий: CallKit знает о звонке (гарнитура, «Недавние»), сам звонок ведёт ядро.
     func startCall(_ peer: CallPeer) {
+        endStaleSystemCalls()
         let id = UUID()
         uuid = id
         let handle = CXHandle(type: .generic, value: peer.login ?? peer.deviceId)
         callKit.request(CXTransaction(action: CXStartCallAction(call: id, handle: handle))) { [weak self] error in
-            if let error { self?.core.logger.log("CallKit start failed: \(error)") }
+            guard let error, let self else { return }
+            self.core.logger.log("CallKit start failed: \(error) — audio activated without CallKit")
+            // Звук звонка включает только CallKit (didActivate). Отказал (Elena 2026-12-04:
+            // Code=7, «слишком много звонков» — висел незакрытый) — без этого соединение
+            // было, а микрофон и динамик молчали у обоих. Включаем сессию сами.
+            DispatchQueue.main.async {
+                if self.uuid == id { self.uuid = nil }
+                self.activateAudioManually()
+            }
         }
+    }
+
+    /**
+     * Системные звонки этого приложения, которых ядро уже не ведёт (не закрылись из-за
+     * сбоя или гонки), — закрыть: иначе CallKit упирается в лимит и не даёт начать новый.
+     */
+    private func endStaleSystemCalls() {
+        let stale = callKit.callObserver.calls.filter { !$0.hasEnded }
+        guard !stale.isEmpty, core.calls.state.value == .idle, !awaitingOffer else { return }
+        for call in stale {
+            core.logger.log("CallKit stale call \(call.uuid) ended before a new call")
+            provider.reportCall(with: call.uuid, endedAt: Date(), reason: .failed)
+        }
+        uuid = nil
+    }
+
+    private func activateAudioManually() {
+        let s = AVAudioSession.sharedInstance()
+        do {
+            try s.setCategory(.playAndRecord, mode: .voiceChat, options: [.allowBluetoothHFP, .allowBluetoothA2DP])
+            try s.setActive(true)
+            WebRtcEngine.audioActivated(s)
+            manualAudio = true
+        } catch {
+            core.logger.log("Manual audio activation failed: \(error)")
+        }
+    }
+
+    /// Звонок кончился — звук, включённый без CallKit, выключаем сами (иначе это сделал бы CallKit).
+    private func deactivateManualAudio() {
+        guard manualAudio else { return }
+        manualAudio = false
+        let s = AVAudioSession.sharedInstance()
+        WebRtcEngine.audioDeactivated(s)
+        try? s.setActive(false, options: .notifyOthersOnDeactivation)
     }
 
     /**
