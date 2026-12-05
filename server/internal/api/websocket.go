@@ -260,6 +260,21 @@ func markLeftScreen(ctx context.Context, queries *db.Queries, registry *Connecti
 	notifyPresenceSubscribers(ctx, registry, deviceID, false, time.Now().UnixMilli())
 }
 
+// Сигналы звонка, за которыми стоит сам человек: ответил, положил трубку,
+// отклонил. На iPhone на звонок отвечают с экрана блокировки через CallKit —
+// приложение на экран не выходит, и без этого "был(а) в сети" оставалось
+// старым, хотя человек только что говорил (жалоба 2026-12-04).
+var humanCallSignals = map[string]bool{"call_answer": true, "call_end": true, "call_reject": true}
+
+// markCallActivity — человек сам что-то сделал со звонком: "был(а) в сети"
+// становится "сейчас". Если приложение и так на экране (онлайн) — время
+// обновится, когда он с экрана уйдёт.
+func markCallActivity(ctx context.Context, queries *db.Queries, registry *ConnectionRegistry, deviceID string) {
+	if !registry.IsOnline(deviceID) {
+		markLeftScreen(ctx, queries, registry, deviceID)
+	}
+}
+
 // notifyPresenceSubscribers — рассылает живое обновление статуса
 // deviceID всем, кто сейчас на него подписан (и сам при этом в сети —
 // если подписчик не в сети, ему просто нечего писать, он всё равно не
@@ -1013,6 +1028,10 @@ func NewWebSocketHandler(queries *db.Queries, registry *ConnectionRegistry, acks
 				}
 
 			} else if strings.HasPrefix(MessageType, "call_") {
+
+				if humanCallSignals[MessageType] {
+					markCallActivity(r.Context(), queries, registry, DeviceID)
+				}
 
 				// Получатель отложенного звонка сам шлёт по нему сигнал (ответ,
 				// отказ, ICE) — значит, offer до него дошёл (например, живьём, но

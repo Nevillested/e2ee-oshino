@@ -54,6 +54,10 @@ func NewDeclineCallHandler(queries *db.Queries, registry *ConnectionRegistry, pe
 		}
 
 		log.Printf("calls/decline: звонок %s снят с ожидания, звонящий=%s", req.CallID, callerDeviceID)
+		if req.Reason != "busy" {
+			// "Отклонить" в уведомлении нажал сам человек
+			markCallActivity(r.Context(), queries, registry, req.DeviceID)
+		}
 
 		signalType := "call_reject"
 		if req.Reason == "busy" {
