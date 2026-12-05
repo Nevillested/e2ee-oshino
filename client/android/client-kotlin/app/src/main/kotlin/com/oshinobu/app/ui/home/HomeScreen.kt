@@ -41,6 +41,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -189,6 +190,8 @@ fun HomeScreen(
         }
     }
 
+    val winter = rememberWinterActive()
+
     BackHandler(enabled = searchOpen || tab != Tab.CHATS) {
         if (searchOpen) closeSearch() else selectTab(Tab.CHATS)
     }
@@ -198,31 +201,35 @@ fun HomeScreen(
         topBar = {
             Column {
                 when (tab) {
-                    Tab.CHATS -> TopAppBar(
-                        title = {
-                            // статус подключения; поиск вырастает справа поверх него
-                            AnimatedContent(
-                                searchOpen,
-                                transitionSpec = {
-                                    (fadeIn() + expandHorizontally(expandFrom = Alignment.End)) togetherWith
-                                        (fadeOut() + shrinkHorizontally(shrinkTowards = Alignment.End))
-                                },
-                                label = "homeTitle",
-                            ) { open ->
-                                if (open) SearchField(searchQuery, onChange = { searchQuery = it }, onKeyboardClosed = ::closeSearch)
-                                else ConnectionStatusText()
-                            }
-                        },
-                        actions = {
-                            IconButton(onClick = onOpenTransfers) {
-                                Icon(Icons.Filled.SwapVert, contentDescription = stringResource(R.string.transfers_title))
-                            }
-                            IconButton(onClick = { if (searchOpen) closeSearch() else searchOpen = true }) {
-                                Icon(if (searchOpen) Icons.Filled.Close else Icons.Filled.Search, contentDescription = null)
-                            }
-                        },
-                        colors = barColors(),
-                    )
+                    Tab.CHATS -> Box {
+                        TopAppBar(
+                            title = {
+                                // статус подключения; поиск вырастает справа поверх него
+                                AnimatedContent(
+                                    searchOpen,
+                                    transitionSpec = {
+                                        (fadeIn() + expandHorizontally(expandFrom = Alignment.End)) togetherWith
+                                            (fadeOut() + shrinkHorizontally(shrinkTowards = Alignment.End))
+                                    },
+                                    label = "homeTitle",
+                                ) { open ->
+                                    if (open) SearchField(searchQuery, onChange = { searchQuery = it }, onKeyboardClosed = ::closeSearch)
+                                    else ConnectionStatusText(winter)
+                                }
+                            },
+                            actions = {
+                                IconButton(onClick = onOpenTransfers) {
+                                    Icon(Icons.Filled.SwapVert, contentDescription = stringResource(R.string.transfers_title))
+                                }
+                                IconButton(onClick = { if (searchOpen) closeSearch() else searchOpen = true }) {
+                                    Icon(if (searchOpen) Icons.Filled.Close else Icons.Filled.Search, contentDescription = null)
+                                }
+                            },
+                            colors = barColors(),
+                        )
+                        // снег лежит на нижнем краю шапки, сосульки свисают на верх списка
+                        if (winter) WinterEaves(Modifier.align(Alignment.BottomStart).offset(y = 16.dp).fillMaxWidth().height(24.dp))
+                    }
                     Tab.SETTINGS -> TopAppBar(title = { Text(stringResource(R.string.settings_title)) }, colors = barColors())
                     Tab.PROFILE -> TopAppBar(title = {}, colors = barColors())
                 }
@@ -290,6 +297,9 @@ fun HomeScreen(
                     onOpenSelf = { selectTab(Tab.PROFILE) },
                 )
             }
+            AnimatedVisibility(winter && tab == Tab.CHATS && !searchOpen, enter = fadeIn(), exit = fadeOut()) {
+                Snowfall(Modifier.fillMaxSize())
+            }
             HomeTabs(tab, ::selectTab, Modifier.align(Alignment.BottomCenter))
             if (tab == Tab.CHATS) FloatingVideoNote(playback)
         }
@@ -351,7 +361,7 @@ val HomeTabsReserve = 80.dp
 
 /** Состояние соединения с сервером — вместо заголовка, обновляется само. */
 @Composable
-private fun ConnectionStatusText() {
+private fun ConnectionStatusText(winter: Boolean) {
     val colors = LocalAppColors.current
     val status by LocalContext.current.app.core.ws.status.collectAsState()
     val text = stringResource(
@@ -362,8 +372,12 @@ private fun ConnectionStatusText() {
             ConnectionStatus.RECONNECTING -> R.string.connection_reconnecting
         },
     )
-    AnimatedContent(text, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "connection") { t ->
-        Text(t, color = colors.textMuted, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 8.dp))
+    // 5 быстрых тапов здесь — включить/выключить новогоднее оформление (см. WinterOverride)
+    Row(Modifier.winterToggleTaps(winter), verticalAlignment = Alignment.CenterVertically) {
+        if (winter) SantaHat(Modifier.padding(start = 6.dp).size(width = 26.dp, height = 22.dp))
+        AnimatedContent(text, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "connection") { t ->
+            Text(t, color = colors.textMuted, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 8.dp))
+        }
     }
 }
 

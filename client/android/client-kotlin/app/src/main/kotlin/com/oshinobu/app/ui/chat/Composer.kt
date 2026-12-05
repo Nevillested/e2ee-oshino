@@ -150,14 +150,23 @@ fun Composer(
                         AnimatedContent(icon, label = "emojiIcon") { Icon(it, null, tint = colors.textMuted) }
                     }
                     Spacer(Modifier.width(2.dp))
-                    Box(Modifier.weight(1f).padding(vertical = 14.dp)) {
-                        if (vm.input.text.isEmpty()) Text(stringResource(R.string.chat_messageHint), color = colors.textMuted, fontSize = 16.sp)
+                    val hint = stringResource(R.string.chat_messageHint)
+                    Box(Modifier.weight(1f)) {
                         BasicTextField(
                             state = vm.input,
                             textStyle = TextStyle(color = colors.textPrimary, fontSize = 16.sp),
                             cursorBrush = SolidColor(colors.primary),
                             lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 5),
                             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                            // Отступы сверху и снизу — часть поля, а не обёртки вокруг него:
+                            // тап в любом месте овала по высоте попадает в поле, а не
+                            // только в узкую полосу строки текста (жалоба на Pixel 7 Pro).
+                            decorator = { innerTextField ->
+                                Box(Modifier.padding(vertical = 14.dp)) {
+                                    if (vm.input.text.isEmpty()) Text(hint, color = colors.textMuted, fontSize = 16.sp)
+                                    innerTextField()
+                                }
+                            },
                             modifier = Modifier.fillMaxWidth().focusRequester(focusRequester)
                                 .onFocusChanged { if (it.isFocused) onTextTapped() }
                                 .contentReceiver { content ->
