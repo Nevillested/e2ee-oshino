@@ -545,6 +545,9 @@ struct ChatView: View {
                         .onChange(of: inputFocused) { _, now in if now { emojiKeyboard.onFieldFocused() } }
                         .padding(.vertical, 14)
                         .frame(maxWidth: .infinity)
+                        // отступы над и под строкой — тоже поле: тап в любом месте овала по высоте открывает клавиатуру
+                        .contentShape(Rectangle())
+                        .onTapGesture { inputFocused = true }
                         .onChange(of: draft) {
                             // «печатает» — не чаще раза в 3 с
                             if let deviceId = current.lastKnownDeviceId, !draft.isEmpty, Date().timeIntervalSince(lastTypingSent) > 3 {

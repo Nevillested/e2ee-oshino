@@ -836,6 +836,8 @@ struct CaptionBar: View {
                     .focused($focused)
                     .onChange(of: focused) { _, now in if now { emoji.onFieldFocused() } }
                     .padding(.vertical, 12)
+                    .contentShape(Rectangle())
+                    .onTapGesture { focused = true }
                 if sending {
                     AppLoadingIndicator(size: 24).padding(10)
                 } else {

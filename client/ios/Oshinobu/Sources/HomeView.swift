@@ -86,10 +86,17 @@ struct HomeView: View {
     @State private var searchOpen = false
     @State private var query = ""
     @FocusState private var searchFocused: Bool
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
+        let winter = Winter.isActive
         VStack(spacing: 0) {
             topBar
+                // снег лежит на нижнем краю шапки, сосульки свисают на верх списка
+                .overlay(alignment: .bottom) {
+                    if winter && tab == .chats { WinterEaves(palette: WinterPalette(model.theme)).frame(height: 24).offset(y: 16) }
+                }
+                .zIndex(1)
             OngoingCallBanner(peerLogin: nil)
             GeometryReader { g in
                 ZStack(alignment: .top) {
@@ -99,6 +106,10 @@ struct HomeView: View {
                             closeSearch()
                             nav.open(.chat(peer))
                         }, onOpenSelf: { select(.profile) })
+                    }
+                    if winter && tab == .chats && !searchOpen {
+                        Snowfall(palette: WinterPalette(model.theme), paused: nav.top != nil || scenePhase != .active)
+                            .transition(.opacity)
                     }
                     HomeTabs(tab: tab, onSelect: select)
                         .frame(maxHeight: .infinity, alignment: .bottom)
@@ -138,7 +149,14 @@ struct HomeView: View {
                             .padding(.horizontal, 16)
                             .transition(.opacity.combined(with: .move(edge: .trailing)))
                     } else {
-                        ConnectionStatusText().padding(.horizontal, 8).transition(.opacity)
+                        // 5 быстрых тапов здесь — включить/выключить новогоднее оформление (см. WinterOverride)
+                        HStack(spacing: 0) {
+                            if Winter.isActive { SantaHat().frame(width: 26, height: 22).padding(.leading, 6) }
+                            ConnectionStatusText().padding(.horizontal, 8)
+                        }
+                        .contentShape(Rectangle())
+                        .onTapGesture { WinterOverride.shared.tap(active: Winter.isActive) }
+                        .transition(.opacity)
                     }
                 }
                 .animation(.easeInOut(duration: 0.25), value: searchOpen)
