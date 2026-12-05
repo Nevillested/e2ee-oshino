@@ -24,10 +24,15 @@ Item {
                 spacing: 0
 
                 RowLayout {
+                    id: listHeader
                     Layout.fillWidth: true
                     Layout.margins: 10
                     spacing: 8
-                    IconButton { glyph: "☰"; tip: Ui.t("settings_title"); onClicked: settings.open() }
+                    IconButton {
+                        glyph: "☰"; tip: Ui.t("settings_title"); onClicked: settings.open()
+                        // новогоднее оформление: кнопка в шапке Деда Мороза
+                        SantaHat { visible: App.winter; x: -6; y: -9 }
+                    }
                     Field {
                         id: search
                         Layout.fillWidth: true
@@ -213,6 +218,18 @@ Item {
                         }
                     }
                 }
+            }
+
+            // новогоднее оформление (App.winter): снег на нижнем краю шапки, сосульки свисают на
+            // верх списка, редкий снегопад поверх списка — пока не ищут
+            WinterEaves {
+                visible: App.winter
+                width: parent.width
+                y: listHeader.y + listHeader.height + 2
+            }
+            Snowfall {
+                visible: App.winter && search.text.length === 0
+                anchors.fill: parent
             }
         }
 

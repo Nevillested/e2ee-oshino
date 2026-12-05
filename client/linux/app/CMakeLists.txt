@@ -10,7 +10,7 @@ qt_add_executable(oshinobu
     src/VideoView.h
 )
 
-set(OSHINOBU_QML Ui Main AuthFlow HomeView ChatPane MessageBubble StickerPanel StickerView TgsView SettingsDialog SettingsItem ChoiceSheet WallpaperPreview ThemedCheck SheetButtons Ticks StickerGrid StickerPreview TransfersSheet Pill PlayGlyph PeerProfile FadeText AppMenu AppMenuItem AppMenuSeparator LockScreen CallOverlay Avatar Field FlatButton IconButton Toast Sheet)
+set(OSHINOBU_QML Ui Main AuthFlow HomeView ChatPane MessageBubble StickerPanel StickerView TgsView SettingsDialog SettingsItem ChoiceSheet WallpaperPreview ThemedCheck SheetButtons Ticks StickerGrid StickerPreview TransfersSheet Pill PlayGlyph PeerProfile FadeText AppMenu AppMenuItem AppMenuSeparator LockScreen CallOverlay Avatar Field FlatButton IconButton Toast Sheet WinterEaves SantaHat Snowfall)
 # файлы — в корень модуля (рядом с qmldir): иначе синглтон Ui не виден соседним файлам
 foreach(name ${OSHINOBU_QML})
     set_source_files_properties(qml/${name}.qml PROPERTIES QT_RESOURCE_ALIAS ${name}.qml)
@@ -56,6 +56,9 @@ qt_add_qml_module(oshinobu
         qml/IconButton.qml
         qml/Toast.qml
         qml/Sheet.qml
+        qml/WinterEaves.qml
+        qml/SantaHat.qml
+        qml/Snowfall.qml
     RESOURCES
         i18n/en.json
         i18n/ru.json

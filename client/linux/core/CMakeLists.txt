@@ -58,3 +58,7 @@ add_executable(backup_test tests/BackupTest.cpp)
 target_link_libraries(backup_test PRIVATE oshinobu_core Qt6::Test)
 target_compile_definitions(backup_test PRIVATE VECTORS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/vectors")
 add_test(NAME backup COMMAND backup_test)
+
+add_executable(winter_season_test tests/WinterSeasonTest.cpp)
+target_link_libraries(winter_season_test PRIVATE oshinobu_core Qt6::Test)
+add_test(NAME winter_season COMMAND winter_season_test)

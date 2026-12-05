@@ -29,6 +29,9 @@ class AppModel : public QObject, public osh::RouterHost {
     Q_PROPERTY(QString connection READ connection NOTIFY connectionChanged)
     Q_PROPERTY(QVariantMap theme READ theme NOTIFY themeChanged)
     Q_PROPERTY(QString themeId READ themeId NOTIFY themeChanged)
+    // новогоднее оформление списка чатов: сезон (support/WinterSeason.h) на момент запуска;
+    // переменная окружения OSHINOBU_WINTER=1 включает его вне сезона, =0 выключает в сезон
+    Q_PROPERTY(bool winter READ winter CONSTANT)
     Q_PROPERTY(QString lang READ lang NOTIFY langChanged)
     Q_PROPERTY(QString myLogin READ myLogin NOTIFY accountChanged)
     Q_PROPERTY(QString myAccountId READ myAccountId NOTIFY accountChanged)
@@ -86,6 +89,7 @@ public:
     QString connection() const;
     QVariantMap theme() const;
     QString themeId() const { return themeId_; }
+    bool winter() const;
     QString lang() const { return lang_; }
     QString myLogin() const;
     QString myAccountId() const;

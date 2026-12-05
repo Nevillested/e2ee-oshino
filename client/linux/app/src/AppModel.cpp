@@ -10,6 +10,7 @@
 #endif
 #include "support/Json.h"
 #include "support/Log.h"
+#include "support/WinterSeason.h"
 
 #include <QBuffer>
 #include <QClipboard>
@@ -324,6 +325,13 @@ QString AppModel::connection() const {
     case ConnectionStatus::WaitingForNetwork: return "waitingForNetwork";
     }
     return {};
+}
+
+bool AppModel::winter() const {
+    const QByteArray forced = qgetenv("OSHINOBU_WINTER");
+    if (forced == "1") return true;
+    if (forced == "0") return false;
+    return WinterSeason::isActive(QDate::currentDate());
 }
 
 QVariantMap AppModel::theme() const { return toMap(paletteById(themeId_)); }
