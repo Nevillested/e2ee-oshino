@@ -36,10 +36,27 @@ public final class PeerMessenger: @unchecked Sendable {
                      trackStatus: Bool? = nil, onAcked: (@Sendable () async -> Void)? = nil) async throws {
         precondition(!peerDeviceId.isEmpty, "нет device_id собеседника")
         let track = trackStatus ?? !silent
+        // устройства собеседника уже нет (переустановил, вошёл заново, а у нас чат был открыт
+        // со старым) — то же сообщение один раз на его текущее устройство
+        let redirect: (@Sendable () async -> Bool)? = peerLogin.map { login in
+            { [self] in
+                let fresh = await resolvePeerDeviceId(login: login, fallback: "")
+                guard !fresh.isEmpty, fresh != peerDeviceId else { return false }
+                log.log("PeerMessenger: peer device \(peerDeviceId) gone, resending \(inner.messageId) to \(fresh)")
+                do {
+                    try await send(to: fresh, inner, peerLogin: login, silent: silent, trackStatus: track, onAcked: onAcked)
+                    return true
+                } catch {
+                    log.log("PeerMessenger: resend to \(fresh) FAILED: \(error)")
+                    return false
+                }
+            }
+        }
         try await sendLock.run(peerDeviceId) {
             let envelope = try await self.sealLocked(peerDeviceId, inner.encode())
             self.queue.enqueue(toDeviceId: peerDeviceId, envelope: envelope, deliveryId: inner.messageId, silent: silent,
-                               messageId: track ? inner.messageId : nil, peerLogin: track ? peerLogin : nil, onAcked: onAcked)
+                               messageId: track ? inner.messageId : nil, peerLogin: track ? peerLogin : nil, onAcked: onAcked,
+                               onUnknownDevice: redirect)
         }
     }
 

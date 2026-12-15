@@ -240,11 +240,11 @@ private struct CallScreen: View {
                     EmptyView()
                 }
                 RoundCallButton(icon: input?.icon ?? .videocamOff, background: input != nil ? model.theme.primary : idle,
-                                tint: input != nil ? model.theme.onPrimary : model.theme.textPrimary) { inputChooser.toggle() }
-                    .accessibilityLabel(Text("call_videoChoose"))
+                                tint: input != nil ? model.theme.onPrimary : model.theme.textPrimary) { videoButton() }
+                    .accessibilityLabel(Text(input == nil ? "call_videoChoose" : "call_videoOff"))
                     .overlay(alignment: .bottom) {
-                        if inputChooser {
-                            VideoInputChooser(current: input) { pick($0) }
+                        if inputChooser && input == nil {
+                            VideoInputChooser { pick($0) }
                                 .fixedSize()
                                 .offset(y: -(56 + 12))
                                 .transition(.scale(scale: 0.8, anchor: .bottom).combined(with: .opacity))
@@ -267,10 +267,21 @@ private struct CallScreen: View {
         }
     }
 
-    /// Выбран источник видео (экран выбирается системной кнопкой трансляции в самом списке).
-    private func pick(_ picked: VideoInput?) {
+    /// Кнопка видео: в аудиозвонке — список, при камере — выключить её,
+    /// при показе экрана — ничего (его останавливает своя кнопка над ней).
+    private func videoButton() {
+        switch input {
+        case nil: inputChooser.toggle()
+        case .frontCamera, .backCamera:
+            let calls = model.core.calls
+            Task { await calls.setVideoInput(nil) }
+        case .screen: break
+        }
+    }
+
+    /// Выбрана камера (экран выбирается системной кнопкой трансляции в самом списке).
+    private func pick(_ picked: VideoInput) {
         inputChooser = false
-        guard picked != input else { return }
         let calls = model.core.calls
         Task {
             if picked == .frontCamera || picked == .backCamera, !(await AVCaptureDevice.requestAccess(for: .video)) { return }
@@ -500,11 +511,10 @@ struct PipAnchorView: UIViewRepresentable {
 }
 
 extension VideoInput {
-    /// Значок источника — понятен без подписи.
+    /// Значок кнопки видео: камера (любая) или показ экрана.
     var icon: MaterialIcon {
         switch self {
-        case .frontCamera: .cameraFront
-        case .backCamera: .cameraRear
+        case .frontCamera, .backCamera: .videocam
         case .screen: .mobileScreenShare
         }
     }
@@ -518,52 +528,57 @@ extension VideoInput {
     }
 }
 
-/// Выбор, что показывать: экран, задняя камера, передняя; при включённом видео — ещё «выключить».
-/// Столбик значков над кнопкой видео; текущий источник подсвечен. Экран включает системная
-/// кнопка трансляции (только она может запустить показ всего экрана телефона) — она лежит
-/// прозрачной поверх нашего значка и сама принимает нажатие.
+/// Что включить в аудиозвонке: экран телефона, передняя или задняя камера — списком строк над
+/// кнопкой видео. Выключают видео сама кнопка (камера) или кнопка остановки показа (экран).
+/// Экран включает системная кнопка трансляции (только она может запустить показ всего экрана
+/// телефона) — она лежит прозрачной поверх строки и сама принимает нажатие.
 private struct VideoInputChooser: View {
     @EnvironmentObject private var model: AppModel
-    let current: VideoInput?
-    let onPick: (VideoInput?) -> Void
+    let onPick: (VideoInput) -> Void
 
     var body: some View {
-        VStack(spacing: 6) {
-            ForEach([VideoInput.screen, .backCamera, .frontCamera], id: \.self) { input in
-                let on = input == current
-                let button = RoundCallButton(icon: input.icon, background: on ? model.theme.primary : model.theme.background,
-                                             tint: on ? model.theme.onPrimary : model.theme.textPrimary, size: 52) { onPick(input) }
-                    .accessibilityLabel(Text(input.label))
-                if input == .screen && !on {
-                    button.overlay { BroadcastPicker().frame(width: 52, height: 52).clipShape(Circle()) }
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach([VideoInput.screen, .frontCamera, .backCamera], id: \.self) { input in
+                let row = Text(input.label)
+                    .font(.roboto(16))
+                    .foregroundStyle(model.theme.textPrimary)
+                    .padding(.horizontal, 20).padding(.vertical, 14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                if input == .screen {
+                    row.overlay { BroadcastPicker() }
                 } else {
-                    button
+                    row.onTapGesture { onPick(input) }
+                        .accessibilityAddTraits(.isButton)
                 }
             }
-            if current != nil {
-                RoundCallButton(icon: .videocamOff, background: model.theme.background, tint: model.theme.textPrimary, size: 52) { onPick(nil) }
-                    .accessibilityLabel(Text("call_videoOff"))
-            }
         }
-        .padding(6)
-        .background(model.theme.surface, in: Capsule())
+        .fixedSize()
+        .padding(.vertical, 6)
+        .background(model.theme.surface, in: RoundedRectangle(cornerRadius: 16))
     }
 }
 
-/// Системная кнопка «начать трансляцию» нашего расширения, без своего значка (его рисуем мы).
+/// Системная кнопка «начать трансляцию» нашего расширения, без своего значка (подпись рисуем мы);
+/// растянута на всю строку списка.
 private struct BroadcastPicker: UIViewRepresentable {
-    func makeUIView(context: Context) -> RPSystemBroadcastPickerView {
-        let picker = RPSystemBroadcastPickerView(frame: CGRect(x: 0, y: 0, width: 52, height: 52))
+    func makeUIView(context: Context) -> StretchedBroadcastPicker {
+        let picker = StretchedBroadcastPicker(frame: .zero)
         picker.preferredExtension = (Bundle.main.bundleIdentifier ?? "") + ".broadcast"
         picker.showsMicrophoneButton = false
         return picker
     }
 
-    func updateUIView(_ picker: RPSystemBroadcastPickerView, context: Context) {
-        for case let button as UIButton in picker.subviews {
+    func updateUIView(_ picker: StretchedBroadcastPicker, context: Context) {}
+}
+
+final class StretchedBroadcastPicker: RPSystemBroadcastPickerView {
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        for case let button as UIButton in subviews {
             button.setImage(nil, for: .normal)
             button.setImage(nil, for: .highlighted)
-            button.frame = picker.bounds
+            button.frame = bounds
         }
     }
 }

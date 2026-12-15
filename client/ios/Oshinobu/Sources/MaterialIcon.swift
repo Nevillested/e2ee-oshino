@@ -79,8 +79,6 @@ enum MaterialIcon: String {
     case textFields = "Fe262"
     case tune = "Fe429"
     case videocam = "Fe04b"
-    case cameraFront = "Fe3b1"
-    case cameraRear = "Fe3b2"
     case mobileScreenShare = "Fe0e7"
     case stopScreenShare = "Fe0e3"
     case videocamOff = "Fe04c"

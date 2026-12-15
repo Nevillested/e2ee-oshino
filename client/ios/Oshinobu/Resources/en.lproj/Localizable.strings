@@ -370,7 +370,7 @@
 "call_videoChoose" = "Video";
 "call_videoFrontCamera" = "Front camera";
 "call_videoBackCamera" = "Rear camera";
-"call_videoScreen" = "Show screen";
+"call_videoScreen" = "Phone screen";
 "call_videoOff" = "Turn off video";
 "call_switchCamera" = "Switch camera";
 "call_stopScreenShare" = "Stop showing screen";

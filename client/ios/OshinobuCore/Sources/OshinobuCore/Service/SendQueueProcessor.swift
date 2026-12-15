@@ -19,6 +19,7 @@ public final class SendQueueProcessor: @unchecked Sendable {
     private let lock = NSLock()
     private var inFlight: Set<String> = []
     private var onAcked: [String: @Sendable () async -> Void] = [:]
+    private var onUnknownDevice: [String: @Sendable () async -> Bool] = [:]
     private var started = false
 
     public init(store: SendQueueStore, transport: Transport, acks: AckRegistry, chats: ChatStore, log: Logger = NoopLogger(), ackTimeout: Duration = .seconds(8)) {
@@ -38,11 +39,14 @@ public final class SendQueueProcessor: @unchecked Sendable {
         }
     }
 
-    /// [messageId]+[peerLogin] — пометить сообщение 'sent' по ack.
+    /// [messageId]+[peerLogin] — пометить сообщение 'sent' по ack; [onUnknownDevice] — устройства
+    /// получателя больше нет: true — сообщение переотправлено на новое (только пока процесс жив).
     public func enqueue(toDeviceId: String, envelope: Envelope, deliveryId: String, silent: Bool = false,
-                        messageId: String? = nil, peerLogin: String? = nil, onAcked: (@Sendable () async -> Void)? = nil) {
+                        messageId: String? = nil, peerLogin: String? = nil, onAcked: (@Sendable () async -> Void)? = nil,
+                        onUnknownDevice: (@Sendable () async -> Bool)? = nil) {
         store.add(id: deliveryId, toDeviceId: toDeviceId, envelope: envelope, silent: silent, messageId: messageId, peerLogin: peerLogin)
         if let onAcked { lock.sync { self.onAcked[deliveryId] = onAcked } }
+        if let onUnknownDevice { lock.sync { self.onUnknownDevice[deliveryId] = onUnknownDevice } }
         Task { await attempt(deliveryId, toDeviceId, envelope, silent, messageId, peerLogin) }
     }
 
@@ -54,7 +58,10 @@ public final class SendQueueProcessor: @unchecked Sendable {
         for item in store.all() {
             guard let id = item["id"]?.string, let m = item["message_id"]?.string, messageIds.contains(m) else { continue }
             store.remove(id)
-            lock.sync { _ = onAcked.removeValue(forKey: id) }
+            lock.sync {
+                _ = onAcked.removeValue(forKey: id)
+                _ = onUnknownDevice.removeValue(forKey: id)
+            }
         }
     }
 
@@ -103,11 +110,11 @@ public final class SendQueueProcessor: @unchecked Sendable {
                     try await waiter.value
                     await self?.finalizeAcked(id, messageId, peerLogin)
                 } catch let e as DeliveryRejectedError {
-                    self?.finalizeRejected(id, messageId, peerLogin, e.reason)
+                    await self?.finalizeRejected(id, messageId, peerLogin, e.reason)
                 } catch {}
             }
         } catch let e as DeliveryRejectedError {
-            finalizeRejected(id, messageId, peerLogin, e.reason)
+            await finalizeRejected(id, messageId, peerLogin, e.reason)
         } catch {
             waiter.cancel() // ожидание отменено (сообщение удалено/отменено)
         }
@@ -115,17 +122,28 @@ public final class SendQueueProcessor: @unchecked Sendable {
 
     private struct AckTimeout: Error {}
 
-    private func finalizeRejected(_ id: String, _ messageId: String?, _ peerLogin: String?, _ reason: String) {
+    private func finalizeRejected(_ id: String, _ messageId: String?, _ peerLogin: String?, _ reason: String) async {
         log.log("SendQueueProcessor id=\(id) rejected by server (\(reason)) — dropped from queue")
         store.remove(id)
+        let redirect = lock.sync { onUnknownDevice.removeValue(forKey: id) }
+        // собеседник переустановил приложение / вошёл заново — его устройство сменилось;
+        // повторная отправка — новым конвертом с тем же id и своими колбэками
+        if reason == rejectUnknownDevice, let redirect, await redirect() {
+            log.log("SendQueueProcessor id=\(id) redirected to the peer's new device")
+            return
+        }
         if let messageId, let peerLogin { chats.updateMessageStatus(peerLogin, messageId, MessageStatus.failed) }
         lock.sync { _ = onAcked.removeValue(forKey: id) }
     }
 
     private func finalizeAcked(_ id: String, _ messageId: String?, _ peerLogin: String?) async {
         store.remove(id)
+        lock.sync { _ = onUnknownDevice.removeValue(forKey: id) }
         if let messageId, let peerLogin { chats.updateMessageStatus(peerLogin, messageId, MessageStatus.sent) }
         let callback = lock.sync { onAcked.removeValue(forKey: id) }
         await callback?()
     }
 }
+
+/// Причина отказа сервера: устройства получателя нет (server: rejectUnknownDevice).
+public let rejectUnknownDevice = "unknown_device"
