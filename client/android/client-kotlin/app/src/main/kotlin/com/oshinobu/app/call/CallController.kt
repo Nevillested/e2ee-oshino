@@ -86,10 +86,6 @@ class CallController(private val context: Context, private val core: OshinobuCor
             }
         }
         core.scope.launch {
-            // собеседник впервые включил камеру — на громкую связь (у уха видео не смотрят)
-            calls.remoteVideoEnabled.collect { if (it) audio.ensureSpeaker() }
-        }
-        core.scope.launch {
             combine(calls.state, calls.remoteVideoEnabled) { s, video -> s == CallState.CONNECTED && video }
                 .distinctUntilChanged().collect { _pipAllowed.value = it }
         }

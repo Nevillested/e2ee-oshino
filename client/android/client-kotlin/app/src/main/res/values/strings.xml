@@ -372,7 +372,7 @@
     <string name="call_videoChoose">Video</string>
     <string name="call_videoFrontCamera">Front camera</string>
     <string name="call_videoBackCamera">Rear camera</string>
-    <string name="call_videoScreen">Show screen</string>
+    <string name="call_videoScreen">Phone screen</string>
     <string name="call_videoOff">Turn off video</string>
     <string name="call_switchCamera">Switch camera</string>
     <string name="call_stopScreenShare">Stop showing screen</string>

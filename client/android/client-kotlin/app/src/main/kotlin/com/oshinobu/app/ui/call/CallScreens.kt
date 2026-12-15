@@ -9,8 +9,6 @@ import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.scaleIn
-import androidx.compose.material.icons.filled.CameraFront
-import androidx.compose.material.icons.filled.CameraRear
 import androidx.compose.material.icons.filled.MobileScreenShare
 import androidx.compose.material.icons.filled.StopScreenShare
 import androidx.compose.ui.graphics.TransformOrigin
@@ -32,6 +30,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -54,6 +53,7 @@ import androidx.compose.material.icons.filled.Headset
 import androidx.compose.material.icons.filled.Hearing
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.VideocamOff
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -197,10 +197,9 @@ private fun RoundButton(icon: ImageVector, background: Color, tint: Color, size:
     }
 }
 
-/** Значок источника видео — понятен без подписи. */
+/** Значок кнопки видео: камера (любая) или показ экрана. */
 private fun inputIcon(input: VideoInput) = when (input) {
-    VideoInput.FRONT_CAMERA -> Icons.Filled.CameraFront
-    VideoInput.BACK_CAMERA -> Icons.Filled.CameraRear
+    VideoInput.FRONT_CAMERA, VideoInput.BACK_CAMERA -> Icons.Filled.Videocam
     VideoInput.SCREEN -> Icons.Filled.MobileScreenShare
 }
 
@@ -211,11 +210,12 @@ private fun inputLabel(input: VideoInput) = when (input) {
 }
 
 /**
- * Выбор, что показывать: передняя камера, задняя, экран; при включённом видео — ещё «выключить».
- * Всплывает столбиком значков над кнопкой видео; текущий источник подсвечен.
+ * Что включить в аудиозвонке: экран телефона, передняя или задняя камера —
+ * списком строк над кнопкой видео. Выключают видео сама кнопка (камера)
+ * или кнопка остановки показа (экран), не этот список.
  */
 @Composable
-private fun VideoInputChooser(current: VideoInput?, onPick: (VideoInput?) -> Unit, onDismiss: () -> Unit) {
+private fun VideoInputChooser(onPick: (VideoInput) -> Unit, onDismiss: () -> Unit) {
     val colors = LocalAppColors.current
     val density = LocalDensity.current
     val shown = remember { MutableTransitionState(false) }.apply { targetState = true }
@@ -229,22 +229,14 @@ private fun VideoInputChooser(current: VideoInput?, onPick: (VideoInput?) -> Uni
             shown,
             enter = fadeIn(tween(150)) + scaleIn(tween(150), initialScale = 0.8f, transformOrigin = TransformOrigin(0.5f, 1f)),
         ) {
-            Column(
-                Modifier.clip(RoundedCornerShape(32.dp)).background(colors.surface).padding(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                for (input in listOf(VideoInput.SCREEN, VideoInput.BACK_CAMERA, VideoInput.FRONT_CAMERA)) {
-                    val on = input == current
-                    RoundButton(
-                        inputIcon(input), if (on) colors.primary else colors.background, if (on) colors.onPrimary else colors.textPrimary,
-                        size = 52, description = stringResource(inputLabel(input)),
-                    ) { onPick(input) }
-                }
-                if (current != null) {
-                    RoundButton(Icons.Filled.VideocamOff, colors.background, colors.textPrimary, size = 52, description = stringResource(R.string.call_videoOff)) {
-                        onPick(null)
-                    }
+            Column(Modifier.width(IntrinsicSize.Max).clip(RoundedCornerShape(16.dp)).background(colors.surface).padding(vertical = 6.dp)) {
+                for (input in listOf(VideoInput.SCREEN, VideoInput.FRONT_CAMERA, VideoInput.BACK_CAMERA)) {
+                    Text(
+                        stringResource(inputLabel(input)),
+                        color = colors.textPrimary,
+                        fontSize = 16.sp,
+                        modifier = Modifier.fillMaxWidth().clickable { onPick(input) }.padding(horizontal = 20.dp, vertical = 14.dp),
+                    )
                 }
             }
         }
@@ -316,13 +308,20 @@ fun CallScreen(onClose: () -> Unit, onMinimize: (inPip: Boolean) -> Unit) {
         app.rtc.screenCaptureGrant = data
         scope.launch { calls.setVideoInput(VideoInput.SCREEN) }
     }
-    fun pickInput(picked: VideoInput?) {
+    fun pickInput(picked: VideoInput) {
         inputChooser = false
         when (picked) {
-            input -> Unit
-            null -> scope.launch { calls.setVideoInput(null) }
             VideoInput.SCREEN -> screenConsent.launch(context.getSystemService(MediaProjectionManager::class.java).createScreenCaptureIntent())
             else -> withCamera { scope.launch { calls.setVideoInput(picked) } }
+        }
+    }
+    // кнопка видео: в аудиозвонке — список, при камере — выключить её,
+    // при показе экрана — ничего (его останавливает своя кнопка над ней)
+    fun onVideoButton() {
+        when (input) {
+            null -> inputChooser = !inputChooser
+            VideoInput.FRONT_CAMERA, VideoInput.BACK_CAMERA -> scope.launch { calls.setVideoInput(null) }
+            VideoInput.SCREEN -> Unit
         }
     }
     val window = context.callWindow()
@@ -414,9 +413,10 @@ fun CallScreen(onClose: () -> Unit, onMinimize: (inPip: Boolean) -> Unit) {
                     RoundButton(
                         input?.let(::inputIcon) ?: Icons.Filled.VideocamOff,
                         if (input != null) colors.primary else idle, if (input != null) colors.onPrimary else colors.textPrimary,
-                        description = stringResource(R.string.call_videoChoose),
-                    ) { inputChooser = !inputChooser }
-                    if (inputChooser) VideoInputChooser(input, ::pickInput) { inputChooser = false }
+                        description = stringResource(if (input == null) R.string.call_videoChoose else R.string.call_videoOff),
+                        onClick = ::onVideoButton,
+                    )
+                    if (inputChooser && input == null) VideoInputChooser(::pickInput) { inputChooser = false }
                 }
             }
             if (AudioRoute.BLUETOOTH in routes) {

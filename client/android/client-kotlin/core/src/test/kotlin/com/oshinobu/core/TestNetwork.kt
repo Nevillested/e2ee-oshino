@@ -107,6 +107,15 @@ class TestNetwork : AutoCloseable {
         val query = request.requestUrl!!
         return when {
             path.startsWith("/devices/") -> deviceRoute(path)
+            path.matches(Regex("/accounts/[^/]+/devices")) -> {
+                val d = devices[path.split('/')[2]] ?: return MockResponse().setResponseCode(404)
+                MockResponse().setBody(
+                    buildJsonObject {
+                        put("account_id", d.accountId)
+                        put("devices", JsonArray(listOf(buildJsonObject { put("device_id", d.deviceId) })))
+                    }.toString(),
+                )
+            }
             path == "/upload-media" && request.method == "POST" -> {
                 val bytes = multipartFile(request)
                 val id = UUID.randomUUID().toString()
@@ -276,9 +285,8 @@ class TestNetwork : AutoCloseable {
     }
 
     /** Клиент со всеми сервисами на хранилищах в памяти. */
-    inner class Device(val login: String) {
+    inner class Device(val login: String, val deviceId: String = "dev-$login") {
         val accountId = "acc-$login"
-        val deviceId = "dev-$login"
         val secure = InMemorySecureStore()
         val prefs = InMemoryPrefs()
         val dirs = Files.createTempDirectory("oshinobu-$login").toFile().let { root ->
@@ -346,6 +354,16 @@ class TestNetwork : AutoCloseable {
     suspend fun device(login: String): Device = Device(login).also {
         devices[login] = it
         it.start()
+    }
+
+    /** [login] переустановил приложение: новое устройство, прежнего на сервере больше нет. */
+    suspend fun reinstall(login: String): Device {
+        val old = devices.getValue(login)
+        relay.goneDevices += old.deviceId
+        return Device(login, "${old.deviceId}-new").also {
+            devices[login] = it
+            it.start()
+        }
     }
 
     suspend fun eventually(what: String, check: suspend () -> Boolean) {

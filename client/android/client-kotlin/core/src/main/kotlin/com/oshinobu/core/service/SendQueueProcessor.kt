@@ -35,6 +35,7 @@ class SendQueueProcessor(
 ) {
     private val inFlight = Collections.synchronizedSet(HashSet<String>())
     private val onAckedCallbacks = java.util.concurrent.ConcurrentHashMap<String, suspend () -> Unit>()
+    private val onUnknownDeviceCallbacks = java.util.concurrent.ConcurrentHashMap<String, suspend () -> Boolean>()
     private var started = false
 
     fun start() {
@@ -47,7 +48,9 @@ class SendQueueProcessor(
 
     /**
      * [messageId]+[peerLogin] — пометить сообщение 'sent' по ack;
-     * [onAcked] — доп. действие по ack (только пока процесс жив).
+     * [onAcked] — доп. действие по ack (только пока процесс жив);
+     * [onUnknownDevice] — устройства получателя больше нет: true — сообщение
+     * переотправлено на новое устройство (только пока процесс жив).
      */
     suspend fun enqueue(
         toDeviceId: String,
@@ -57,9 +60,11 @@ class SendQueueProcessor(
         messageId: String? = null,
         peerLogin: String? = null,
         onAcked: (suspend () -> Unit)? = null,
+        onUnknownDevice: (suspend () -> Boolean)? = null,
     ) {
         store.add(deliveryId, toDeviceId, envelope, silent, messageId, peerLogin)
         if (onAcked != null) onAckedCallbacks[deliveryId] = onAcked
+        if (onUnknownDevice != null) onUnknownDeviceCallbacks[deliveryId] = onUnknownDevice
         scope.launch { attempt(deliveryId, toDeviceId, envelope, silent, messageId, peerLogin) }
     }
 
@@ -129,13 +134,32 @@ class SendQueueProcessor(
     private suspend fun finalizeRejected(id: String, messageId: String?, peerLogin: String?, reason: String) {
         log.log("SendQueueProcessor id=$id rejected by server ($reason) — dropped from queue")
         store.remove(id)
+        val redirect = onUnknownDeviceCallbacks.remove(id)
+        // собеседник переустановил приложение / вошёл заново — его устройство сменилось
+        val redirected = reason == REJECT_UNKNOWN_DEVICE && redirect != null && try {
+            redirect()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            log.log("SendQueueProcessor id=$id redirect to the new device FAILED: $e")
+            false
+        }
+        if (redirected) {
+            // повторная отправка — новым конвертом с тем же id и своими колбэками
+            log.log("SendQueueProcessor id=$id redirected to the peer's new device")
+            return
+        }
         if (messageId != null && peerLogin != null) chats.updateMessageStatus(peerLogin, messageId, MessageStatus.FAILED)
         onAckedCallbacks.remove(id)
     }
 
     private suspend fun finalizeAcked(id: String, messageId: String?, peerLogin: String?) {
         store.remove(id)
+        onUnknownDeviceCallbacks.remove(id)
         if (messageId != null && peerLogin != null) chats.updateMessageStatus(peerLogin, messageId, MessageStatus.SENT)
         onAckedCallbacks.remove(id)?.invoke()
     }
 }
+
+/** Причина отказа сервера: устройства получателя нет (server: rejectUnknownDevice). */
+const val REJECT_UNKNOWN_DEVICE = "unknown_device"

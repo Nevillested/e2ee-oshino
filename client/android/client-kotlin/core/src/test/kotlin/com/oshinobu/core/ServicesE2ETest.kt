@@ -234,4 +234,22 @@ class ServicesE2ETest {
         }
         assertTrue(alice.sendQueueStore.getAll().isEmpty(), "отклонённое не повторяется на каждом переподключении")
     }
+
+    @Test
+    fun `собеседник переустановил приложение — сообщение уходит на его новое устройство`() = runBlocking {
+        val alice = net.device("alice")
+        val bob = net.device("bob")
+        alice.sendText(bob, "привет")
+        net.eventually("Боб получил") { bob.chats.getMessages("alice").size == 1 }
+
+        // у Алисы чат открыт со старым устройством Боба, а Боб тем временем переустановил приложение
+        val oldBob = bob
+        val newBob = net.reinstall("bob")
+        val msg = alice.sendText(oldBob, "ты тут?")
+        net.eventually("новый Боб получил") { newBob.chats.getMessages("alice").any { it.messageId == msg.messageId } }
+        net.eventually("отправлено") {
+            alice.chats.getMessages("bob").first { it.messageId == msg.messageId }.status == MessageStatus.SENT
+        }
+        assertTrue(alice.sendQueueStore.getAll().isEmpty())
+    }
 }

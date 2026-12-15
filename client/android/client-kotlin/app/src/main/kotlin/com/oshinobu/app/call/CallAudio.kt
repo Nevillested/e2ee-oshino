@@ -115,14 +115,6 @@ class CallAudio(private val context: Context, private val log: Logger) {
         apply()
     }
 
-    /** Включить громкую связь, если она ещё не включена (первое видео собеседника). */
-    @Synchronized
-    fun ensureSpeaker() {
-        if (hasBluetooth || speakerOn) return
-        speakerOn = true
-        apply()
-    }
-
     /** Выбор из списка выходов (при Bluetooth). */
     @Synchronized
     fun select(route: AudioRoute) {

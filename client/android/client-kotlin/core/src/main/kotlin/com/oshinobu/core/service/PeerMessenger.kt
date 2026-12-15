@@ -54,6 +54,20 @@ class PeerMessenger(
                 messageId = if (trackStatus) inner.messageId else null,
                 peerLogin = if (trackStatus) peerLogin else null,
                 onAcked = onAcked,
+                // устройства собеседника уже нет (переустановил, вошёл заново, а у нас чат был
+                // открыт со старым) — то же сообщение один раз на его текущее устройство
+                onUnknownDevice = peerLogin?.let { login ->
+                    suspend {
+                        val fresh = resolvePeerDeviceId(login, "")
+                        if (fresh.isEmpty() || fresh == peerDeviceId) {
+                            false
+                        } else {
+                            log.log("PeerMessenger: peer device $peerDeviceId gone, resending ${inner.messageId} to $fresh")
+                            send(fresh, inner, peerLogin, silent, trackStatus, onAcked)
+                            true
+                        }
+                    }
+                },
             )
         }
     }

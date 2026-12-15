@@ -412,13 +412,21 @@ class WebRtcEngine(private val context: Context, private val log: Logger) : RtcE
             return ((w * scale).toInt() and 1.inv()) to ((h * scale).toInt() and 1.inv())
         }
 
+        /**
+         * Разворот — на первую камеру другой стороны. Не switchCamera() без имени: та берёт
+         * следующую по списку, а у телефонов с двумя передними (Pixel 3: обычная и широкая)
+         * это снова передняя — картинка только «отдалялась», разворота не было.
+         */
         override suspend fun switchCamera(): Boolean {
             val cam = capturer ?: return true
+            val enumerator = Camera2Enumerator(context)
+            val target = enumerator.deviceNames.firstOrNull { if (cameraFront) enumerator.isBackFacing(it) else enumerator.isFrontFacing(it) }
+                ?: return cameraFront
             return suspendCancellableCoroutine<Boolean> { cont ->
                 cam.switchCamera(object : CameraVideoCapturer.CameraSwitchHandler {
                     override fun onCameraSwitchDone(isFrontCamera: Boolean) = cont.resume(isFrontCamera)
                     override fun onCameraSwitchError(error: String?) = cont.resumeWithException(IllegalStateException("switchCamera: $error"))
-                })
+                }, target)
             }.also { cameraFront = it }
         }
 
