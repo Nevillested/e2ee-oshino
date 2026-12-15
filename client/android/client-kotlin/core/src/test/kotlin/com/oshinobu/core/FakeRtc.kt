@@ -5,6 +5,7 @@ import com.oshinobu.core.service.RtcEngine
 import com.oshinobu.core.service.RtcEvents
 import com.oshinobu.core.service.RtcSession
 import com.oshinobu.core.service.SignalingState
+import com.oshinobu.core.service.VideoInput
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
@@ -75,13 +76,17 @@ class FakeRtcSession(private val events: RtcEvents, private val autoConnect: () 
         micOn = enabled
     }
 
-    override suspend fun setVideoEnabled(enabled: Boolean) {
-        videoOn = enabled
-        if (enabled && !hasVideoTrack) {
+    override suspend fun setVideoInput(input: VideoInput?): VideoInput? {
+        videoOn = input != null
+        if (input != null && !hasVideoTrack) {
             hasVideoTrack = true
             events.onRenegotiationNeeded()
         }
+        return input
     }
+
+    /** Система остановила показ экрана. */
+    fun stopScreenShareBySystem() = events.onScreenShareStopped()
 
     override suspend fun switchCamera(): Boolean = false
 

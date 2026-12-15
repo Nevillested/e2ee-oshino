@@ -369,6 +369,14 @@
     <string name="call_outgoingTo">Вызов: %1$s</string>
     <string name="call_endAction">Завершить звонок</string>
     <string name="call_minimize">Свернуть</string>
+    <string name="call_videoChoose">Видео</string>
+    <string name="call_videoFrontCamera">Передняя камера</string>
+    <string name="call_videoBackCamera">Задняя камера</string>
+    <string name="call_videoScreen">Показать экран</string>
+    <string name="call_videoOff">Выключить видео</string>
+    <string name="call_switchCamera">Сменить камеру</string>
+    <string name="call_stopScreenShare">Остановить показ экрана</string>
+    <string name="call_screenShown">Собеседник видит ваш экран</string>
     <string name="call_overlayTitle">Звонки на весь экран</string>
     <string name="call_overlayBody">Чтобы входящий звонок открывался на весь экран, даже когда вы пользуетесь телефоном, разрешите Oshinobu показ поверх других приложений.</string>
     <string name="call_overlayAllow">Разрешить</string>

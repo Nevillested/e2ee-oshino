@@ -1,5 +1,23 @@
 package com.oshinobu.app.ui.call
 
+import android.app.Activity
+import android.media.projection.MediaProjectionManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.scaleIn
+import androidx.compose.material.icons.filled.CameraFront
+import androidx.compose.material.icons.filled.CameraRear
+import androidx.compose.material.icons.filled.MobileScreenShare
+import androidx.compose.material.icons.filled.StopScreenShare
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
+import com.oshinobu.app.call.OngoingCallService
+import com.oshinobu.core.service.VideoInput
 import android.Manifest
 import android.content.Context
 import android.content.ContextWrapper
@@ -61,6 +79,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -101,22 +121,40 @@ private tailrec fun Context.callWindow(): CallWindow? = when (this) {
     else -> null
 }
 
-/** Видеодорожка WebRTC в Compose (SurfaceViewRenderer на общем EGL). */
+/**
+ * Видеодорожка WebRTC в Compose (SurfaceViewRenderer на общем EGL).
+ *
+ * Аппаратный масштабатор выключен: с ним на каждую смену разрешения входящего видео
+ * поверхность пересоздавалась (setFixedSize) и картинка на миг пропадала. iPhone меняет
+ * разрешение на ходу под канал и нагрузку — видео с него «моргало». Масштабирует GL.
+ * [fit] — целиком, с полями (показ экрана), иначе — заполнить, обрезав края (камера).
+ * [label] — смены разрешения в журнал (для разбора проблем с видео).
+ */
 @Composable
-fun VideoTrackView(track: VideoTrack, mirror: Boolean, modifier: Modifier = Modifier, onTop: Boolean = false) {
-    val rtc = LocalContext.current.app.rtc
+fun VideoTrackView(track: VideoTrack, mirror: Boolean, modifier: Modifier = Modifier, onTop: Boolean = false, fit: Boolean = false, label: String? = null) {
+    val app = LocalContext.current.app
+    val rtc = app.rtc
     val renderer = remember { arrayOfNulls<SurfaceViewRenderer>(1) }
     AndroidView(
         factory = { ctx ->
             SurfaceViewRenderer(ctx).apply {
-                init(rtc.egl.eglBaseContext, null)
-                setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FILL)
-                setEnableHardwareScaler(true)
+                val events = label?.let { name ->
+                    object : RendererCommon.RendererEvents {
+                        override fun onFirstFrameRendered() = app.core.logger.log("Video $name: first frame")
+                        override fun onFrameResolutionChanged(width: Int, height: Int, rotation: Int) =
+                            app.core.logger.log("Video $name: ${width}x$height rotation=$rotation")
+                    }
+                }
+                init(rtc.egl.eglBaseContext, events)
+                setEnableHardwareScaler(false)
                 setZOrderMediaOverlay(onTop)
                 renderer[0] = this
             }
         },
-        update = { it.setMirror(mirror) },
+        update = {
+            it.setMirror(mirror)
+            it.setScalingType(if (fit) RendererCommon.ScalingType.SCALE_ASPECT_FIT else RendererCommon.ScalingType.SCALE_ASPECT_FILL)
+        },
         modifier = modifier,
     )
     DisposableEffect(track) {
@@ -153,9 +191,63 @@ fun rememberCallStatusText(): String {
 }
 
 @Composable
-private fun RoundButton(icon: ImageVector, background: Color, tint: Color, size: Int = 56, onClick: () -> Unit) {
+private fun RoundButton(icon: ImageVector, background: Color, tint: Color, size: Int = 56, description: String? = null, onClick: () -> Unit) {
     Box(Modifier.size(size.dp).clip(CircleShape).background(background).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
-        Icon(icon, null, tint = tint)
+        Icon(icon, description, tint = tint)
+    }
+}
+
+/** Значок источника видео — понятен без подписи. */
+private fun inputIcon(input: VideoInput) = when (input) {
+    VideoInput.FRONT_CAMERA -> Icons.Filled.CameraFront
+    VideoInput.BACK_CAMERA -> Icons.Filled.CameraRear
+    VideoInput.SCREEN -> Icons.Filled.MobileScreenShare
+}
+
+private fun inputLabel(input: VideoInput) = when (input) {
+    VideoInput.FRONT_CAMERA -> R.string.call_videoFrontCamera
+    VideoInput.BACK_CAMERA -> R.string.call_videoBackCamera
+    VideoInput.SCREEN -> R.string.call_videoScreen
+}
+
+/**
+ * Выбор, что показывать: передняя камера, задняя, экран; при включённом видео — ещё «выключить».
+ * Всплывает столбиком значков над кнопкой видео; текущий источник подсвечен.
+ */
+@Composable
+private fun VideoInputChooser(current: VideoInput?, onPick: (VideoInput?) -> Unit, onDismiss: () -> Unit) {
+    val colors = LocalAppColors.current
+    val density = LocalDensity.current
+    val shown = remember { MutableTransitionState(false) }.apply { targetState = true }
+    Popup(
+        alignment = Alignment.BottomCenter,
+        offset = with(density) { IntOffset(0, -(56 + 12).dp.roundToPx()) },
+        onDismissRequest = onDismiss,
+        properties = PopupProperties(focusable = true),
+    ) {
+        AnimatedVisibility(
+            shown,
+            enter = fadeIn(tween(150)) + scaleIn(tween(150), initialScale = 0.8f, transformOrigin = TransformOrigin(0.5f, 1f)),
+        ) {
+            Column(
+                Modifier.clip(RoundedCornerShape(32.dp)).background(colors.surface).padding(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                for (input in listOf(VideoInput.SCREEN, VideoInput.BACK_CAMERA, VideoInput.FRONT_CAMERA)) {
+                    val on = input == current
+                    RoundButton(
+                        inputIcon(input), if (on) colors.primary else colors.background, if (on) colors.onPrimary else colors.textPrimary,
+                        size = 52, description = stringResource(inputLabel(input)),
+                    ) { onPick(input) }
+                }
+                if (current != null) {
+                    RoundButton(Icons.Filled.VideocamOff, colors.background, colors.textPrimary, size = 52, description = stringResource(R.string.call_videoOff)) {
+                        onPick(null)
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -181,7 +273,8 @@ private fun routeLabel(route: AudioRoute) = when (route) {
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun CallScreen(onClose: () -> Unit) {
+fun CallScreen(onClose: () -> Unit, onMinimize: (inPip: Boolean) -> Unit) {
+    HideKeyboardOnEnter()
     val context = LocalContext.current
     val app = context.app
     val calls = app.core.calls
@@ -193,25 +286,59 @@ fun CallScreen(onClose: () -> Unit) {
     val video by calls.videoEnabled.collectAsState()
     val remoteVideoOn by calls.remoteVideoEnabled.collectAsState()
     val front by calls.usingFrontCamera.collectAsState()
+    val screen by calls.screenSharing.collectAsState()
+    val remoteScreen by calls.remoteScreenSharing.collectAsState()
     val localTrack by app.rtc.localVideo.collectAsState()
     val remoteTrack by app.rtc.remoteVideo.collectAsState()
     val routes by app.calls.audio.routes.collectAsState()
     val route by app.calls.audio.route.collectAsState()
     val status = rememberCallStatusText()
     var outputPicker by remember { mutableStateOf(false) }
-    val window = context.callWindow()
+    var inputChooser by remember { mutableStateOf(false) }
     val withCamera = rememberWithPermission(Manifest.permission.CAMERA)
+    val input = when {
+        !video -> null
+        screen -> VideoInput.SCREEN
+        front -> VideoInput.FRONT_CAMERA
+        else -> VideoInput.BACK_CAMERA
+    }
+    // показ экрана: системный диалог согласия → служба звонка с типом mediaProjection → захват
+    val screenConsent = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val data = result.data
+        if (result.resultCode != Activity.RESULT_OK || data == null) {
+            app.core.logger.log("Screen share: consent not given")
+            return@rememberLauncherForActivityResult
+        }
+        if (!OngoingCallService.allowScreenCapture(context)) {
+            app.core.logger.error("Screen share: call service can't capture the screen")
+            return@rememberLauncherForActivityResult
+        }
+        app.rtc.screenCaptureGrant = data
+        scope.launch { calls.setVideoInput(VideoInput.SCREEN) }
+    }
+    fun pickInput(picked: VideoInput?) {
+        inputChooser = false
+        when (picked) {
+            input -> Unit
+            null -> scope.launch { calls.setVideoInput(null) }
+            VideoInput.SCREEN -> screenConsent.launch(context.getSystemService(MediaProjectionManager::class.java).createScreenCaptureIntent())
+            else -> withCamera { scope.launch { calls.setVideoInput(picked) } }
+        }
+    }
+    val window = context.callWindow()
 
     LaunchedEffect(state) { if (state == CallState.IDLE) onClose() }
-    // видео в разговоре — экран не гаснет
+    // в разговоре экран не гаснет по таймауту, пока телефон не у уха: видео, громкая связь,
+    // наушники (у уха экран гасит датчик приближения — CallAudio)
     val view = LocalView.current
-    DisposableEffect(video, remoteVideoOn) {
-        view.keepScreenOn = state == CallState.CONNECTED && (video || remoteVideoOn)
+    val keepScreenOn = state == CallState.CONNECTED && (video || remoteVideoOn || route != AudioRoute.EARPIECE)
+    DisposableEffect(keepScreenOn) {
+        view.keepScreenOn = keepScreenOn
         onDispose { view.keepScreenOn = false }
     }
 
     fun leave(then: () -> Unit) = scope.launch { if (window?.unlockIfLocked() != false) then() }
-    BackHandler { leave(onClose) }
+    BackHandler { leave { onMinimize(false) } }
 
     val showRemote = remoteVideoOn && remoteTrack != null
     val name = peer?.let { rememberPeerDisplayName(it.accountId, it.login ?: "") } ?: ""
@@ -219,7 +346,8 @@ fun CallScreen(onClose: () -> Unit) {
     BoxWithConstraints(Modifier.fillMaxSize().background(colors.background)) {
         val remote = remoteTrack
         if (showRemote && remote != null) {
-            VideoTrackView(remote, mirror = false, modifier = Modifier.fillMaxSize())
+            // экран собеседника — целиком, с полями; камера — на весь экран с обрезкой краёв
+            VideoTrackView(remote, mirror = false, modifier = Modifier.fillMaxSize().background(Color.Black), fit = remoteScreen, label = "remote")
             Column(
                 Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 12.dp)
                     .background(Color.Black.copy(alpha = 0.4f), RoundedCornerShape(16.dp)).padding(horizontal = 14.dp, vertical = 6.dp),
@@ -239,7 +367,7 @@ fun CallScreen(onClose: () -> Unit) {
         }
 
         if (state == CallState.CONNECTED || state == CallState.OUTGOING_RINGING) {
-            SelfView(video, localTrack, front, maxWidthPx = constraints.maxWidth, maxHeightPx = constraints.maxHeight)
+            SelfView(video, screen, localTrack, front, maxWidthPx = constraints.maxWidth, maxHeightPx = constraints.maxHeight)
         }
 
         Box(
@@ -247,8 +375,9 @@ fun CallScreen(onClose: () -> Unit) {
                 .clickable {
                     // экран звонка закрываем: из окошка его вернёт раскрытие, из лаунчера откроется список чатов
                     leave {
+                        val inPip = app.calls.pipAllowed.value && window != null
                         window?.enterCallPip()
-                        onClose()
+                        onMinimize(inPip)
                     }
                 },
             contentAlignment = Alignment.Center,
@@ -264,14 +393,30 @@ fun CallScreen(onClose: () -> Unit) {
                 scope.launch { calls.toggleMic() }
             }
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                if (video) {
-                    RoundButton(Icons.Filled.Cameraswitch, if (!front) colors.primary else idle, if (!front) colors.onPrimary else colors.textPrimary) {
-                        scope.launch { calls.switchCamera() }
+                // над кнопкой видео: у камеры — разворот, у показа экрана — его остановка
+                when (input) {
+                    VideoInput.FRONT_CAMERA, VideoInput.BACK_CAMERA -> {
+                        RoundButton(
+                            Icons.Filled.Cameraswitch, if (!front) colors.primary else idle, if (!front) colors.onPrimary else colors.textPrimary,
+                            description = stringResource(R.string.call_switchCamera),
+                        ) { scope.launch { calls.switchCamera() } }
+                        Spacer(Modifier.height(8.dp))
                     }
-                    Spacer(Modifier.height(8.dp))
+                    VideoInput.SCREEN -> {
+                        RoundButton(Icons.Filled.StopScreenShare, EndRed, Color.White, description = stringResource(R.string.call_stopScreenShare)) {
+                            scope.launch { calls.setVideoInput(null) }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                    }
+                    null -> Unit
                 }
-                RoundButton(Icons.Filled.VideocamOff, if (video) colors.primary else idle, if (video) colors.onPrimary else colors.textPrimary) {
-                    withCamera { scope.launch { calls.toggleVideo() } }
+                Box {
+                    RoundButton(
+                        input?.let(::inputIcon) ?: Icons.Filled.VideocamOff,
+                        if (input != null) colors.primary else idle, if (input != null) colors.onPrimary else colors.textPrimary,
+                        description = stringResource(R.string.call_videoChoose),
+                    ) { inputChooser = !inputChooser }
+                    if (inputChooser) VideoInputChooser(input, ::pickInput) { inputChooser = false }
                 }
             }
             if (AudioRoute.BLUETOOTH in routes) {
@@ -316,7 +461,7 @@ fun CallScreen(onClose: () -> Unit) {
 
 /** Своё видео (или "камера выключена") в окошке, которое можно перетащить. */
 @Composable
-private fun SelfView(video: Boolean, track: VideoTrack?, front: Boolean, maxWidthPx: Int, maxHeightPx: Int) {
+private fun SelfView(video: Boolean, screen: Boolean, track: VideoTrack?, front: Boolean, maxWidthPx: Int, maxHeightPx: Int) {
     val colors = LocalAppColors.current
     val density = LocalDensity.current
     var offset by remember { mutableStateOf(with(density) { Offset(16.dp.toPx(), 60.dp.toPx()) }) }
@@ -332,7 +477,14 @@ private fun SelfView(video: Boolean, track: VideoTrack?, front: Boolean, maxWidt
             .pointerInput(Unit) { detectDragGestures { change, drag -> change.consume(); offset += drag } },
         contentAlignment = Alignment.Center,
     ) {
-        if (video && track != null) {
+        if (screen) {
+            // свой экран в окошке не показываем (картинка в картинке самого себя) — только знак
+            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(8.dp)) {
+                Icon(Icons.Filled.MobileScreenShare, null, tint = colors.primary)
+                Spacer(Modifier.height(6.dp))
+                Text(stringResource(R.string.call_screenShown), color = colors.textMuted, fontSize = 11.sp, textAlign = TextAlign.Center)
+            }
+        } else if (video && track != null) {
             VideoTrackView(track, mirror = front, modifier = Modifier.fillMaxSize(), onTop = true)
         } else {
             Text(stringResource(R.string.call_cameraOff), color = colors.textMuted, fontSize = 11.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(8.dp))
@@ -340,9 +492,24 @@ private fun SelfView(video: Boolean, track: VideoTrack?, front: Boolean, maxWidt
     }
 }
 
+/**
+ * Звонок пришёл, пока набирали сообщение: клавиатура уходит. Экраны звонка открываются сразу,
+ * без перехода, и полю ввода чата незачем держать фокус под ними.
+ */
+@Composable
+private fun HideKeyboardOnEnter() {
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
+    LaunchedEffect(Unit) {
+        focusManager.clearFocus(force = true)
+        keyboard?.hide()
+    }
+}
+
 /** Входящий звонок: кто звонит, "отклонить" и "ответить". Звонок перестал звонить — экран уходит сам. */
 @Composable
 fun IncomingCallScreen(onAccepted: () -> Unit, onClose: () -> Unit) {
+    HideKeyboardOnEnter()
     val context = LocalContext.current
     val calls = context.app.core.calls
     val colors = LocalAppColors.current
@@ -418,10 +585,11 @@ fun PipCallView() {
     val peer by app.core.calls.peer.collectAsState()
     val remoteVideoOn by app.core.calls.remoteVideoEnabled.collectAsState()
     val remote by app.rtc.remoteVideo.collectAsState()
+    val remoteScreen by app.core.calls.remoteScreenSharing.collectAsState()
     Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
         val track = remote
         if (remoteVideoOn && track != null) {
-            VideoTrackView(track, mirror = false, modifier = Modifier.fillMaxSize())
+            VideoTrackView(track, mirror = false, modifier = Modifier.fillMaxSize(), fit = remoteScreen)
         } else {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 PeerAvatar(peer?.accountId, 56.dp)

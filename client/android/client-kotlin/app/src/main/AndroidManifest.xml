@@ -13,6 +13,8 @@
     <!-- звонки: рингтон входящего и разговор в фоне, звонок поверх блокировки -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <!-- показ экрана в разговоре: служба звонка на время показа получает тип mediaProjection -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <!-- входящий звонок на весь экран и при разблокированном телефоне (иначе Android показывает только уведомление) -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
@@ -70,7 +72,7 @@
         <service
             android:name=".call.OngoingCallService"
             android:exported="false"
-            android:foregroundServiceType="microphone" />
+            android:foregroundServiceType="microphone|mediaProjection" />
         <receiver
             android:name=".call.CallActionReceiver"
             android:exported="false" />

@@ -369,6 +369,14 @@
     <string name="call_outgoingTo">Calling %1$s</string>
     <string name="call_endAction">End call</string>
     <string name="call_minimize">Minimize</string>
+    <string name="call_videoChoose">Video</string>
+    <string name="call_videoFrontCamera">Front camera</string>
+    <string name="call_videoBackCamera">Rear camera</string>
+    <string name="call_videoScreen">Show screen</string>
+    <string name="call_videoOff">Turn off video</string>
+    <string name="call_switchCamera">Switch camera</string>
+    <string name="call_stopScreenShare">Stop showing screen</string>
+    <string name="call_screenShown">Your screen is visible to the other party</string>
     <string name="call_overlayTitle">Full-screen incoming calls</string>
     <string name="call_overlayBody">To show incoming calls on the whole screen even while you use the phone, allow Oshinobu to display over other apps.</string>
     <string name="call_overlayAllow">Allow</string>

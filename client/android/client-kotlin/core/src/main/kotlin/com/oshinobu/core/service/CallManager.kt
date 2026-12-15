@@ -39,6 +39,9 @@ data class IceServer(val urls: List<String>, val username: String? = null, val c
 
 enum class SignalingState { STABLE, HAVE_LOCAL_OFFER, OTHER }
 
+/** Что показываем собеседнику: камеру (переднюю или заднюю) или экран телефона. */
+enum class VideoInput { FRONT_CAMERA, BACK_CAMERA, SCREEN }
+
 /** WebRTC-соединение одного звонка (на Android — org.webrtc в модуле :app). */
 interface RtcSession {
     val signalingState: SignalingState
@@ -62,8 +65,12 @@ interface RtcSession {
 
     fun setMicEnabled(enabled: Boolean)
 
-    /** Камера вкл/выкл; в первый раз за звонок добавляет видеодорожку (→ renegotiation). */
-    suspend fun setVideoEnabled(enabled: Boolean)
+    /**
+     * Показывать [input] (null — видео выключено). В первый раз за звонок добавляет видеодорожку
+     * (→ renegotiation); смена камеры на экран и обратно — та же дорожка, без renegotiation.
+     * Вернёт, что включилось на деле (задней камеры может не быть — тогда передняя).
+     */
+    suspend fun setVideoInput(input: VideoInput?): VideoInput?
 
     /** Сменить камеру; true — теперь фронтальная. */
     suspend fun switchCamera(): Boolean
@@ -80,6 +87,9 @@ interface RtcEvents {
     fun onConnected()
     fun onFailed()
     fun onRenegotiationNeeded()
+
+    /** Показ экрана остановила система (кнопкой «Остановить» в шторке и т. п.). */
+    fun onScreenShareStopped()
 }
 
 fun interface RtcEngine {
@@ -124,8 +134,11 @@ class CallManager(
     private val ringTimeoutMs: Long = 120_000,
     /** Сколько ждать один шаг установки соединения (WebRTC), прежде чем считать, что он завис. */
     private val stepTimeoutMs: Long = 20_000,
-    /** Соединение посреди разговора рухнуло (сменилась сеть) — столько ждём восстановления по ICE restart. */
-    private val iceRecoveryTimeoutMs: Long = 30_000,
+    /**
+     * Соединение посреди разговора рухнуло (сменилась сеть) — столько ждём восстановления по ICE restart.
+     * С запасом на переподключение к серверу: offer восстановления уходит только через него.
+     */
+    private val iceRecoveryTimeoutMs: Long = 45_000,
     /** Пауза между повторами offer восстановления, пока до сервера не достучаться. */
     private val iceRecoveryResendMs: Long = 3_000,
     /**
@@ -153,6 +166,8 @@ class CallManager(
     private val _videoEnabled = MutableStateFlow(false)
     private val _remoteVideoEnabled = MutableStateFlow(false)
     private val _usingFrontCamera = MutableStateFlow(true)
+    private val _screenSharing = MutableStateFlow(false)
+    private val _remoteScreenSharing = MutableStateFlow(false)
     private val _incoming = MutableSharedFlow<IncomingCall>(extraBufferCapacity = 4)
     private val _openCallScreen = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
     private val _problems = MutableSharedFlow<String>(extraBufferCapacity = 8)
@@ -169,6 +184,12 @@ class CallManager(
     val videoEnabled: StateFlow<Boolean> = _videoEnabled.asStateFlow()
     val remoteVideoEnabled: StateFlow<Boolean> = _remoteVideoEnabled.asStateFlow()
     val usingFrontCamera: StateFlow<Boolean> = _usingFrontCamera.asStateFlow()
+
+    /** Показываем собеседнику свой экран (видео включено, источник — экран, а не камера). */
+    val screenSharing: StateFlow<Boolean> = _screenSharing.asStateFlow()
+
+    /** Собеседник показывает свой экран: картинку — целиком, без обрезки и зеркала. */
+    val remoteScreenSharing: StateFlow<Boolean> = _remoteScreenSharing.asStateFlow()
 
     /** Входящий звонок — показать экран входящего. */
     val incomingCalls: SharedFlow<IncomingCall> = _incoming.asSharedFlow()
@@ -375,24 +396,34 @@ class CallManager(
         rtc?.setMicEnabled(_micEnabled.value)
     }
 
-    suspend fun toggleVideo() = onCallThread {
-        val session = rtc ?: return@onCallThread
-        val enabled = !_videoEnabled.value
-        try {
-            session.setVideoEnabled(enabled)
+    /** Включить камеру или показ экрана, сменить одно на другое; null — выключить видео. */
+    suspend fun setVideoInput(input: VideoInput?) = onCallThread { applyVideoInput(input) }
+
+    private suspend fun applyVideoInput(input: VideoInput?) {
+        val session = rtc ?: return
+        val actual = try {
+            session.setVideoInput(input)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            log.error("CallManager toggleVideo FAILED: $e")
-            return@onCallThread
+            log.error("CallManager setVideoInput($input) FAILED: $e")
+            problem("video input $input failed: $e")
+            return
         }
-        _videoEnabled.value = enabled
-        send("call_video_state", buildJsonObject { put("enabled", enabled) })
+        log.log("CallManager video input -> $actual")
+        _videoEnabled.value = actual != null
+        _screenSharing.value = actual == VideoInput.SCREEN
+        if (actual == VideoInput.FRONT_CAMERA || actual == VideoInput.BACK_CAMERA) _usingFrontCamera.value = actual == VideoInput.FRONT_CAMERA
+        // "screen" — новое поле: старые клиенты его не знают и показывают экран как камеру
+        send("call_video_state", buildJsonObject {
+            put("enabled", actual != null)
+            put("screen", actual == VideoInput.SCREEN)
+        })
     }
 
     suspend fun switchCamera() = onCallThread {
         val session = rtc ?: return@onCallThread
-        if (!_videoEnabled.value) return@onCallThread
+        if (!_videoEnabled.value || _screenSharing.value) return@onCallThread
         try {
             _usingFrontCamera.value = session.switchCamera()
         } catch (e: CancellationException) {
@@ -403,6 +434,19 @@ class CallManager(
     }
 
     // ---------------- соединение ----------------
+
+    /**
+     * Сменилась основная сеть (Wi-Fi ↔ мобильная). Идёт разговор — восстанавливаем соединение
+     * сразу, не дожидаясь, пока WebRTC через ~10 с сам признает старый путь мёртвым: за это время
+     * собеседник успевал начать своё восстановление, а наше начиналось позже и не укладывалось в срок.
+     */
+    fun onNetworkSwitched() {
+        scope.launch(dispatcher) {
+            if (_state.value != CallState.CONNECTED || _connectedAt.value == null) return@launch
+            log.log("CallManager network switched mid-call — ICE restart")
+            startIceRecovery()
+        }
+    }
 
     private suspend fun iceServers(): List<IceServer> {
         val stun = IceServer(listOf(STUN))
@@ -477,6 +521,14 @@ class CallManager(
             override fun onRenegotiationNeeded() {
                 scope.launch(dispatcher) { if (_state.value == CallState.CONNECTED) renegotiate() }
             }
+
+            override fun onScreenShareStopped() {
+                scope.launch(dispatcher) {
+                    if (!_screenSharing.value) return@launch
+                    log.log("CallManager screen share stopped by the system")
+                    applyVideoInput(null)
+                }
+            }
         }
         val servers = iceServers()
         log.log("CallManager createSession ice=${servers.size}")
@@ -493,7 +545,7 @@ class CallManager(
     private fun startIceRecovery() {
         val session = rtc ?: return
         if (iceRecovery == null) {
-            log.log("CallManager connection FAILED mid-call — ICE restart (${iceRecoveryTimeoutMs}ms to recover)")
+            log.log("CallManager connection lost mid-call — ICE restart (${iceRecoveryTimeoutMs}ms to recover)")
             iceRecovery = scope.launch(dispatcher) {
                 delay(iceRecoveryTimeoutMs)
                 iceRecovery = null
@@ -543,6 +595,8 @@ class CallManager(
         _videoEnabled.value = false
         _remoteVideoEnabled.value = false
         _usingFrontCamera.value = true
+        _screenSharing.value = false
+        _remoteScreenSharing.value = false
     }
 
     // ---------------- сигналы ----------------
@@ -620,7 +674,11 @@ class CallManager(
                 if (remoteDescriptionSet && session != null) session.addIceCandidate(candidate, mid, index)
                 else pendingCandidates += Triple(candidate, mid, index)
             }
-            "call_video_state" -> _remoteVideoEnabled.value = payload.optBool("enabled") ?: false
+            "call_video_state" -> {
+                val enabled = payload.optBool("enabled") ?: false
+                _remoteVideoEnabled.value = enabled
+                _remoteScreenSharing.value = enabled && payload.optBool("screen") == true
+            }
             "call_reject" -> endWithReason("call.declined")
             "call_busy" -> endWithReason("call.busy")
             "call_cancel", "call_end" -> resetLocal()

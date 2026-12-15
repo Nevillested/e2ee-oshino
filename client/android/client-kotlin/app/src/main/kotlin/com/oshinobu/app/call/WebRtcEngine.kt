@@ -1,6 +1,10 @@
 package com.oshinobu.app.call
 
 import android.content.Context
+import android.content.Intent
+import android.media.projection.MediaProjection
+import android.os.Build
+import android.view.WindowManager
 import android.os.Handler
 import android.os.Looper
 import androidx.lifecycle.DefaultLifecycleObserver
@@ -12,6 +16,7 @@ import com.oshinobu.core.service.RtcEngine
 import com.oshinobu.core.service.RtcEvents
 import com.oshinobu.core.service.RtcSession
 import com.oshinobu.core.service.SignalingState
+import com.oshinobu.core.service.VideoInput
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -33,7 +38,9 @@ import org.webrtc.MediaStream
 import org.webrtc.PeerConnection
 import org.webrtc.PeerConnectionFactory
 import org.webrtc.RtpReceiver
+import org.webrtc.RtpSender
 import org.webrtc.RtpTransceiver
+import org.webrtc.ScreenCapturerAndroid
 import org.webrtc.SdpObserver
 import org.webrtc.SessionDescription
 import org.webrtc.SurfaceTextureHelper
@@ -103,12 +110,22 @@ class WebRtcEngine(private val context: Context, private val log: Logger) : RtcE
 
     override fun createSession(iceServers: List<IceServer>, events: RtcEvents): RtcSession = Session(iceServers, events)
 
+    /**
+     * Согласие на показ экрана (результат системного диалога MediaProjection) — для следующего
+     * включения показа экрана. Одноразовое: Android 14+ не даёт использовать его дважды.
+     */
+    @Volatile var screenCaptureGrant: Intent? = null
+
     private val main = Handler(Looper.getMainLooper())
 
     private companion object {
         const val CAPTURE_WIDTH = 1280
         const val CAPTURE_HEIGHT = 720
         const val CAPTURE_FPS = 30
+
+        /** Показ экрана: текст и интерфейс — чёткость важнее плавности. */
+        const val SCREEN_FPS = 15
+        const val SCREEN_MAX_SIDE = 1280
     }
 
     private inner class Session(iceServers: List<IceServer>, private val events: RtcEvents) : RtcSession, PeerConnection.Observer {
@@ -120,7 +137,12 @@ class WebRtcEngine(private val context: Context, private val log: Logger) : RtcE
                         s.credential?.let(::setPassword)
                     }.createIceServer()
                 },
-            ).apply { sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN },
+            ).apply {
+                sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
+                // новая сеть посреди разговора (Wi-Fi ↔ мобильная) — сразу свои кандидаты собеседнику,
+                // как на iOS; без этого кандидаты собирались один раз и путь через новую сеть не искался
+                continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_CONTINUALLY
+            },
             this,
         ) ?: error("WebRTC: не удалось создать соединение")
 
@@ -136,6 +158,17 @@ class WebRtcEngine(private val context: Context, private val log: Logger) : RtcE
         private var captureHelper: SurfaceTextureHelper? = null
         @Volatile private var capturing = false
         @Volatile private var closed = false
+        private var cameraFront = true
+
+        /** Своё видео собеседнику — одна строка: камера и экран сменяют друг друга в ней без renegotiation. */
+        private var videoSender: RtpSender? = null
+
+        // показ экрана: источник и дорожка — на весь звонок, захват — новый на каждый показ
+        private var screenSource: VideoSource? = null
+        private var screenTrack: VideoTrack? = null
+        private var screenCapturer: ScreenCapturerAndroid? = null
+        private var screenHelper: SurfaceTextureHelper? = null
+        @Volatile private var sharing = false
 
         /**
          * Камеру отобрала система: у свёрнутого приложения Android её отключает,
@@ -236,12 +269,55 @@ class WebRtcEngine(private val context: Context, private val log: Logger) : RtcE
             audioTrack?.setEnabled(enabled)
         }
 
-        override suspend fun setVideoEnabled(enabled: Boolean) {
-            if (enabled && videoTrack == null) {
+        override suspend fun setVideoInput(input: VideoInput?): VideoInput? {
+            if (closed) return null
+            return when (input) {
+                null -> {
+                    stopCamera()
+                    stopScreen()
+                    null
+                }
+                VideoInput.SCREEN -> {
+                    // сначала экран: не дали разрешения — камера остаётся как была
+                    val track = startScreen()
+                    stopCamera()
+                    send(track)
+                    VideoInput.SCREEN
+                }
+                VideoInput.FRONT_CAMERA, VideoInput.BACK_CAMERA -> {
+                    val front = startCamera(input == VideoInput.FRONT_CAMERA)
+                    stopScreen()
+                    send(checkNotNull(videoTrack))
+                    if (front) VideoInput.FRONT_CAMERA else VideoInput.BACK_CAMERA
+                }
+            }
+        }
+
+        /** [track] — в строку своего видео; первый раз за звонок — новая строка (→ renegotiation). */
+        private fun send(track: VideoTrack) {
+            val sender = videoSender
+            if (sender == null) {
+                // своё видео — всегда новой строкой (addTransceiver), а не addTrack: тот по стандарту
+                // переиспользует видеостроку собеседника, если видео первым включил он, и меняет
+                // её направление — Linux-клиент (GStreamer 1.20) смену направления не поддерживает,
+                // и наше видео до него не доходило
+                videoSender = pc.addTransceiver(
+                    track,
+                    RtpTransceiver.RtpTransceiverInit(RtpTransceiver.RtpTransceiverDirection.SEND_RECV, listOf("stream0")),
+                ).sender
+            } else if (sender.track()?.id() != track.id()) {
+                sender.setTrack(track, false)
+            }
+        }
+
+        /** Камера ([front] — передняя, если есть); вернёт, передняя ли включилась. */
+        private suspend fun startCamera(front: Boolean): Boolean {
+            if (videoTrack == null) {
                 val enumerator = Camera2Enumerator(context)
-                val front = enumerator.deviceNames.firstOrNull(enumerator::isFrontFacing) ?: enumerator.deviceNames.firstOrNull()
-                    ?: error("нет камеры")
-                val cam = enumerator.createCapturer(front, cameraEvents)
+                val names = enumerator.deviceNames
+                val name = names.firstOrNull { if (front) enumerator.isFrontFacing(it) else enumerator.isBackFacing(it) }
+                    ?: names.firstOrNull() ?: error("нет камеры")
+                val cam = enumerator.createCapturer(name, cameraEvents)
                 val helper = SurfaceTextureHelper.create("CallCapture", egl.eglBaseContext)
                 val source = factory.createVideoSource(false)
                 cam.initialize(helper, context, source.capturerObserver)
@@ -249,39 +325,101 @@ class WebRtcEngine(private val context: Context, private val log: Logger) : RtcE
                 // поле наблюдателя объявлено ниже и в конструкторе ещё null — в +76 это роняло
                 // каждый звонок (NPE в LifecycleRegistry.addObserver). Добавляется с главного потока.
                 main.post { if (!closed) ProcessLifecycleOwner.get().lifecycle.addObserver(foregroundObserver) }
-                val track = factory.createVideoTrack("video0", source)
-                // своя камера — всегда новой строкой (addTransceiver), а не addTrack: тот по стандарту
-                // переиспользует видеостроку собеседника, если камеру первым включил он, и меняет
-                // её направление — Linux-клиент (GStreamer 1.20) смену направления не поддерживает,
-                // и наше видео до него не доходило
-                pc.addTransceiver(
-                    track,
-                    RtpTransceiver.RtpTransceiverInit(RtpTransceiver.RtpTransceiverDirection.SEND_RECV, listOf("stream0")),
-                )
                 capturer = cam
                 captureHelper = helper
                 videoSource = source
-                videoTrack = track
-                _localVideo.value = track
+                videoTrack = factory.createVideoTrack("video0", source)
+                cameraFront = enumerator.isFrontFacing(name)
             }
-            val cam = capturer ?: return
-            if (enabled && !capturing) {
+            val cam = checkNotNull(capturer)
+            if (!capturing) {
                 cameraLost = false
                 cam.startCapture(CAPTURE_WIDTH, CAPTURE_HEIGHT, CAPTURE_FPS)
+                capturing = true
             }
-            if (!enabled && capturing && !cameraLost) cam.stopCapture()
-            capturing = enabled
-            videoTrack?.setEnabled(enabled)
+            // смена камеры — только у работающей (иначе «camera is not running»)
+            if (cameraFront != front) cameraFront = switchCamera()
+            videoTrack?.setEnabled(true)
+            _localVideo.value = videoTrack
+            return cameraFront
+        }
+
+        private fun stopCamera() {
+            if (capturing && !cameraLost) capturer?.stopCapture()
+            capturing = false
+            videoTrack?.setEnabled(false)
+        }
+
+        /** Захват экрана по согласию из системного диалога ([screenCaptureGrant]). */
+        private fun startScreen(): VideoTrack {
+            screenTrack?.takeIf { sharing }?.let { return it }
+            val grant = checkNotNull(screenCaptureGrant) { "нет согласия на показ экрана" }
+            screenCaptureGrant = null
+            val source = screenSource ?: factory.createVideoSource(true).also { screenSource = it }
+            val capturer = ScreenCapturerAndroid(
+                grant,
+                object : MediaProjection.Callback() {
+                    // остановили не мы (кнопка в шторке, блокировка экрана) — сообщить звонку
+                    override fun onStop() {
+                        if (closed || !sharing) return
+                        log.log("WebRTC screen capture stopped by the system")
+                        events.onScreenShareStopped()
+                    }
+                },
+            )
+            val helper = SurfaceTextureHelper.create("ScreenCapture", egl.eglBaseContext)
+            capturer.initialize(helper, context, source.capturerObserver)
+            val (width, height) = screenCaptureSize()
+            try {
+                capturer.startCapture(width, height, SCREEN_FPS)
+            } catch (e: Exception) {
+                capturer.dispose()
+                helper.dispose()
+                throw e
+            }
+            screenCapturer = capturer
+            screenHelper = helper
+            sharing = true
+            log.log("WebRTC screen capture started ${width}x$height")
+            val track = screenTrack ?: factory.createVideoTrack("screen0", source).also { screenTrack = it }
+            track.setEnabled(true)
+            return track
+        }
+
+        private fun stopScreen() {
+            if (!sharing) return
+            // флаг — до остановки: onStop от неё не должен выглядеть как остановка системой
+            sharing = false
+            runCatching { screenCapturer?.stopCapture() }
+            screenCapturer?.dispose()
+            screenHelper?.dispose()
+            screenCapturer = null
+            screenHelper = null
+            screenTrack?.setEnabled(false)
+            log.log("WebRTC screen capture stopped")
+        }
+
+        /** Размер захвата — пропорции экрана, длинная сторона не больше [SCREEN_MAX_SIDE]. */
+        private fun screenCaptureSize(): Pair<Int, Int> {
+            val wm = context.getSystemService(WindowManager::class.java)
+            val (w, h) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                wm.maximumWindowMetrics.bounds.let { it.width() to it.height() }
+            } else {
+                context.resources.displayMetrics.let { it.widthPixels to it.heightPixels }
+            }
+            val scale = minOf(1f, SCREEN_MAX_SIDE.toFloat() / maxOf(w, h))
+            // кодеку нужны чётные стороны
+            return ((w * scale).toInt() and 1.inv()) to ((h * scale).toInt() and 1.inv())
         }
 
         override suspend fun switchCamera(): Boolean {
             val cam = capturer ?: return true
-            return suspendCancellableCoroutine { cont ->
+            return suspendCancellableCoroutine<Boolean> { cont ->
                 cam.switchCamera(object : CameraVideoCapturer.CameraSwitchHandler {
                     override fun onCameraSwitchDone(isFrontCamera: Boolean) = cont.resume(isFrontCamera)
                     override fun onCameraSwitchError(error: String?) = cont.resumeWithException(IllegalStateException("switchCamera: $error"))
                 })
-            }
+            }.also { cameraFront = it }
         }
 
         override fun restartIce() {
@@ -298,6 +436,8 @@ class WebRtcEngine(private val context: Context, private val log: Logger) : RtcE
             capturer?.dispose()
             captureHelper?.dispose()
             videoSource?.dispose()
+            stopScreen()
+            screenSource?.dispose()
             audioSource?.dispose()
             pc.dispose()
         }

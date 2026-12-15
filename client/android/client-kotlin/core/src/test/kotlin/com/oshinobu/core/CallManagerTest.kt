@@ -4,6 +4,7 @@ import com.oshinobu.core.net.ConnectionStatus
 import com.oshinobu.core.service.CallPeer
 import com.oshinobu.core.service.CallState
 import com.oshinobu.core.service.IncomingCall
+import com.oshinobu.core.service.VideoInput
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
@@ -134,11 +135,34 @@ class CallManagerTest {
             val alice = net.device("alice")
             val bob = net.device("bob")
             net.callAnswered(alice, bob)
-            alice.calls.toggleVideo()
+            alice.calls.setVideoInput(VideoInput.FRONT_CAMERA)
             net.eventually("bob sees remote video") { bob.calls.remoteVideoEnabled.value }
+            assertEquals(false, bob.calls.remoteScreenSharing.value)
             net.eventually("renegotiation answered") { alice.rtc.last.remoteDescriptions.size == 2 }
             assertTrue(bob.rtc.last.remoteDescriptions.contains("offer:offer-1"), "renegotiation offer reached bob")
             assertEquals(CallState.CONNECTED, alice.calls.state.value)
+        }
+    }
+
+    @Test
+    fun screenShareTellsPeerAndSystemStopTurnsVideoOff() = runBlocking {
+        TestNetwork().use { net ->
+            val alice = net.device("alice")
+            val bob = net.device("bob")
+            net.callAnswered(alice, bob)
+            alice.calls.setVideoInput(VideoInput.SCREEN)
+            net.eventually("bob sees alice's screen") { bob.calls.remoteVideoEnabled.value && bob.calls.remoteScreenSharing.value }
+            assertTrue(alice.calls.screenSharing.value && alice.calls.videoEnabled.value)
+            // экран → камера: та же дорожка, у bob — снова камера
+            alice.calls.setVideoInput(VideoInput.BACK_CAMERA)
+            net.eventually("bob sees camera") { bob.calls.remoteVideoEnabled.value && !bob.calls.remoteScreenSharing.value }
+            assertEquals(false, alice.calls.usingFrontCamera.value)
+            alice.calls.setVideoInput(VideoInput.SCREEN)
+            net.eventually("screen again") { bob.calls.remoteScreenSharing.value }
+            // «Остановить» в шторке — видео выключено у обоих
+            alice.rtc.last.stopScreenShareBySystem()
+            net.eventually("video off for bob") { !bob.calls.remoteVideoEnabled.value && !bob.calls.remoteScreenSharing.value }
+            assertTrue(!alice.calls.videoEnabled.value && !alice.calls.screenSharing.value)
         }
     }
 
@@ -191,6 +215,24 @@ class CallManagerTest {
             net.relay.flush(alice.deviceId)
             net.eventually("alice got the answer") { alice.calls.state.value == CallState.CONNECTED }
             assertTrue(alice.rtc.last.remoteDescriptions.any { it.startsWith("answer:") })
+        }
+    }
+
+    @Test
+    fun networkSwitchMidCallRestartsIceRightAway() = runBlocking {
+        TestNetwork().use { net ->
+            val alice = net.device("alice")
+            val bob = net.device("bob")
+            // до соединения смена сети ни на что не влияет
+            alice.calls.onNetworkSwitched()
+            net.callAnswered(alice, bob)
+            assertEquals(0, alice.rtc.last.iceRestarts)
+            // Wi-Fi ↔ мобильная посреди разговора — восстановление сразу, не дожидаясь отказа WebRTC
+            alice.calls.onNetworkSwitched()
+            net.eventually("restart offer answered") { alice.rtc.last.remoteDescriptions.size == 2 }
+            assertEquals(1, alice.rtc.last.iceRestarts)
+            assertEquals(CallState.CONNECTED, alice.calls.state.value)
+            assertEquals(CallState.CONNECTED, bob.calls.state.value)
         }
     }
 

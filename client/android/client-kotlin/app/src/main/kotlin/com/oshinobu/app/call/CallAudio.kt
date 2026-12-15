@@ -4,6 +4,7 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
+import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
 import android.os.Build
@@ -54,6 +55,10 @@ class CallAudio(private val context: Context, private val log: Logger) {
     private var connected = false
     private var ringback: MediaPlayer? = null
     private var proximity: PowerManager.WakeLock? = null
+    /** Звук других приложений (музыка) на паузе на время звонка: держим фокус звука. */
+    private var focusHeld = false
+    private var focusRequest: AudioFocusRequest? = null
+    private val focusListener = AudioManager.OnAudioFocusChangeListener { }
 
     private val deviceCallback = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>) = refresh()
@@ -218,6 +223,49 @@ class CallAudio(private val context: Context, private val log: Logger) {
             proximity = null
             log.log("CallAudio proximity off (route=${_route.value}, active=$active connected=$connected)")
         }
+    }
+
+    /**
+     * Звонок начался (звонит или идёт разговор) — музыку и прочий звук других приложений на
+     * паузу: забираем фокус звука на время. Плееры сами плавно затихают, а когда фокус вернётся
+     * ([resumeOtherAudio]), сами продолжают с того же места.
+     */
+    @Synchronized
+    fun pauseOtherAudio() {
+        if (focusHeld) return
+        val granted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build(),
+                )
+                .setOnAudioFocusChangeListener(focusListener, handler)
+                .build()
+            focusRequest = request
+            am.requestAudioFocus(request)
+        } else {
+            @Suppress("DEPRECATION")
+            am.requestAudioFocus(focusListener, AudioManager.STREAM_VOICE_CALL, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+        }
+        focusHeld = true
+        log.log("CallAudio focus requested: ${if (granted == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) "granted" else "result=$granted"}")
+    }
+
+    /** Звонок закончился — фокус звука обратно: музыка продолжает играть. */
+    @Synchronized
+    fun resumeOtherAudio() {
+        if (!focusHeld) return
+        focusHeld = false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            focusRequest?.let(am::abandonAudioFocusRequest)
+            focusRequest = null
+        } else {
+            @Suppress("DEPRECATION")
+            am.abandonAudioFocus(focusListener)
+        }
+        log.log("CallAudio focus abandoned")
     }
 
     /** Гудки исходящего — в выбранный выход разговора. */

@@ -171,6 +171,7 @@ class OshinobuCore(
         logger.log("Network switched — dropping connections, reconnecting")
         api.dropConnections()
         ws.onNetworkSwitched()
+        calls.onNetworkSwitched()
     }
 
     private val _sessionActive = MutableStateFlow(false)

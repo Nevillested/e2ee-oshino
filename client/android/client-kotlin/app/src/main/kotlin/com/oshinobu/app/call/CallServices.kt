@@ -292,6 +292,31 @@ class OngoingCallService : Service() {
 
         fun stop(context: Context) = gate.stop(context)
 
+        /** Поднятая служба (между startForeground и onDestroy) — для смены её типа. */
+        @Volatile
+        private var running: OngoingCallService? = null
+
+        /**
+         * Перед показом экрана: Android 10+ требует службу с типом mediaProjection, пока идёт
+         * захват (на 14+ без неё захват не начнётся). Вызывать сразу после согласия в системном
+         * диалоге — приложение на экране. false — службы нет или тип не сменился.
+         */
+        fun allowScreenCapture(context: Context): Boolean {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return true
+            val service = running ?: return false.also { context.app.core.logger.log("OngoingCallService not running — no screen capture") }
+            return try {
+                service.startForeground(
+                    NOTIFICATION_ID,
+                    notification(service),
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION,
+                )
+                true
+            } catch (e: Exception) {
+                context.app.core.logger.error("OngoingCallService mediaProjection type failed: $e")
+                false
+            }
+        }
+
         private fun notification(context: Context): Notification {
             val strings = context.app.localized()
             val peer = peerName ?: strings.getString(R.string.call_otherParty)
@@ -311,6 +336,7 @@ class OngoingCallService : Service() {
     }
 
     override fun onDestroy() {
+        if (running === this) running = null
         gate.onDestroy()
         super.onDestroy()
     }
@@ -336,6 +362,7 @@ class OngoingCallService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
+        running = this
         // разговор уже закончился, пока служба поднималась — уведомление показано (так требует Android), уходим
         if (gate.onForeground()) {
             stopForeground(STOP_FOREGROUND_REMOVE)

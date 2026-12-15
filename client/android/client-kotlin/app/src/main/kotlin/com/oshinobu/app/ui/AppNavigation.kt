@@ -42,6 +42,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
@@ -191,7 +192,15 @@ fun AppNavigation(callScreenRequests: SharedFlow<Unit>, launchedForCall: Boolean
     fun leaveCall(route: String) {
         if (nav.previousBackStackEntry == null) nav.startOver(Routes.SPLASH) else nav.popBackStack(route, inclusive = true)
     }
-    val openCall = { if (current() != Routes.CALL) nav.navigate(Routes.CALL) }
+    // экран звонка сворачивается к полосе «вернуться к звонку» вверху и разворачивается из неё;
+    // остальные появления и уходы экрана звонка (входящий, начало, конец) — сразу, как раньше
+    var callMorph by remember { mutableStateOf(false) }
+    val openCall = {
+        if (current() != Routes.CALL) {
+            callMorph = true
+            nav.navigate(Routes.CALL)
+        }
+    }
     val withMic = rememberWithPermission(Manifest.permission.RECORD_AUDIO)
     // что пересылаем: живёт от выбора "Переслать" до открытия чата-получателя
     var forwardDraft by remember { mutableStateOf<List<ForwardItem>>(emptyList()) }
@@ -237,6 +246,7 @@ fun AppNavigation(callScreenRequests: SharedFlow<Unit>, launchedForCall: Boolean
         modifier = Modifier.swipeBack(swipeBack),
         enterTransition = {
             when (targetState.destination.route) {
+                Routes.CALL if callMorph -> CALL_EXPAND
                 in Routes.CALL_ROUTES -> EnterTransition.None
                 // заставка → главный: вместо выезда — раскрытие кругом (сам круг — в composable HOME)
                 Routes.HOME if initialState.destination.route == Routes.SPLASH -> EnterTransition.None
@@ -262,6 +272,7 @@ fun AppNavigation(callScreenRequests: SharedFlow<Unit>, launchedForCall: Boolean
         },
         popExitTransition = {
             when (initialState.destination.route) {
+                Routes.CALL if callMorph -> CALL_COLLAPSE
                 in Routes.CALL_ROUTES -> ExitTransition.None
                 Routes.PEER_PROFILE -> fadeOut(tween(PROFILE_CLOSE_MS)) + scaleOut(tween(PROFILE_CLOSE_MS), targetScale = 0.8f)
                 // закрытие просмотра — как угодно (свайп фото, системный "назад"): затемнение быстро
@@ -437,7 +448,22 @@ fun AppNavigation(callScreenRequests: SharedFlow<Unit>, launchedForCall: Boolean
             }
         }
         dialog(Routes.TRANSFERS) { TransfersPanel() }
-        composable(Routes.CALL) { CallScreen(onClose = { leaveCall(Routes.CALL) }) }
+        composable(Routes.CALL) {
+            // анимация разворота отыграла (или её не было) — конец звонка закроет экран сразу
+            LaunchedEffect(Unit) {
+                delay(CALL_MORPH_MS.toLong())
+                callMorph = false
+            }
+            DisposableEffect(Unit) { onDispose { callMorph = false } }
+            CallScreen(
+                onClose = { leaveCall(Routes.CALL) },
+                onMinimize = { inPip ->
+                    // в окошко «картинка в картинке» сворачивает сама система
+                    callMorph = !inPip
+                    leaveCall(Routes.CALL)
+                },
+            )
+        }
         composable(Routes.INCOMING_CALL) {
             IncomingCallScreen(
                 onAccepted = { nav.navigate(Routes.CALL) { popUpTo(Routes.INCOMING_CALL) { inclusive = true } } },
@@ -463,6 +489,14 @@ private class CircleRevealShape(private val fraction: Float) : Shape {
 
 /** Просмотр фото/видео: проявление и уход затемнения. */
 private const val MEDIA_FADE_MS = 220
+
+/** Сворачивание/разворот экрана звонка — к полосе «вернуться к звонку» вверху экрана. */
+private const val CALL_MORPH_MS = 300
+private val CALL_MORPH_ORIGIN = TransformOrigin(0.5f, 0f)
+private val CALL_EXPAND = fadeIn(tween(CALL_MORPH_MS)) +
+    scaleIn(tween(CALL_MORPH_MS, easing = FastOutSlowInEasing), initialScale = 0.6f, transformOrigin = CALL_MORPH_ORIGIN)
+private val CALL_COLLAPSE = fadeOut(tween(CALL_MORPH_MS)) +
+    scaleOut(tween(CALL_MORPH_MS, easing = FastOutSlowInEasing), targetScale = 0.6f, transformOrigin = CALL_MORPH_ORIGIN)
 
 /** Профиль собеседника: открытие и закрытие — проявление с увеличением. */
 private const val PROFILE_OPEN_MS = 350

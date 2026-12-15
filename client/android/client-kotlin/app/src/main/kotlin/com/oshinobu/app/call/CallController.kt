@@ -57,6 +57,8 @@ class CallController(private val context: Context, private val core: OshinobuCor
                     else -> incomingCheck?.cancel()
                 }
 
+                // музыка других приложений — на паузу с первого гудка/звонка до конца разговора
+                if (state != CallState.IDLE) audio.pauseOtherAudio()
                 when (state) {
                     CallState.IDLE, CallState.INCOMING_RINGING -> audio.stopRingback()
                     CallState.OUTGOING_RINGING -> {
@@ -77,7 +79,10 @@ class CallController(private val context: Context, private val core: OshinobuCor
                         OngoingCallService.show(context, peerName(), connected = state == CallState.CONNECTED)
                     else -> OngoingCallService.stop(context)
                 }
-                if (state == CallState.IDLE) audio.stop()
+                if (state == CallState.IDLE) {
+                    audio.stop()
+                    audio.resumeOtherAudio()
+                }
             }
         }
         core.scope.launch {
