@@ -45,6 +45,7 @@ final class CallController: NSObject, CXProviderDelegate, @unchecked Sendable {
     /// Состояние контроллера — только на главном потоке (туда же CallKit шлёт делегату).
     private func follow() {
         let calls = core.calls
+        followScreenShare(calls)
         tasks.append(Task { @MainActor [weak self] in
             for await incoming in calls.incomingCalls.stream() { self?.reportIncoming(incoming) }
         })
@@ -55,6 +56,7 @@ final class CallController: NSObject, CXProviderDelegate, @unchecked Sendable {
                 case .idle:
                     self.endSystemCall()
                     self.deactivateManualAudio()
+                    ScreenShareServer.shared.stopListening()
                 case .incomingRinging:
                     // offer звонка из пуша пришёл: ядро ведёт звонок, ждать больше нечего
                     if self.awaitingOffer {
@@ -62,6 +64,8 @@ final class CallController: NSObject, CXProviderDelegate, @unchecked Sendable {
                         self.pushedTimeout?.cancel()
                     }
                 case .connected:
+                    // показ экрана: трансляцию принимаем только в разговоре
+                    ScreenShareServer.shared.listen()
                     self.pushedCallId = nil
                     if let uuid = self.uuid { self.provider.reportOutgoingCall(with: uuid, connectedAt: Date()) }
                 default: break
@@ -76,6 +80,20 @@ final class CallController: NSObject, CXProviderDelegate, @unchecked Sendable {
                 self.core.reportCallProblem("\(problem)\nmic=\(mic) ws=\(self.core.ws.status.value)")
             }
         })
+    }
+
+    /// Трансляция экрана началась (пользователь выбрал Oshinobu в системном окне) — показываем
+    /// экран собеседнику; кончилась сама — ядро узнаёт от WebRTC-сессии (onScreenShareStopped).
+    private func followScreenShare(_ calls: CallManager) {
+        let server = ScreenShareServer.shared
+        let logger = core.logger
+        server.logger = { logger.log($0) }
+        server.onStarted = {
+            Task {
+                guard calls.state.value == .connected else { return }
+                await calls.setVideoInput(.screen)
+            }
+        }
     }
 
     /// Исходящий: CallKit знает о звонке (гарнитура, «Недавние»), сам звонок ведёт ядро.
@@ -218,10 +236,22 @@ final class CallController: NSObject, CXProviderDelegate, @unchecked Sendable {
     /// Экран звонка CallKit. Имя неизвестно — «Oshinobu», а не id устройства: его
     /// CallKit показывал целиком (длинный UUID вместо имени звонящего).
     private func callUpdate(name: String?) -> CXCallUpdate {
-        let update = CXCallUpdate()
+        let update = Self.oneOnOneUpdate()
         update.remoteHandle = CXHandle(type: .generic, value: name ?? "Oshinobu")
         update.localizedCallerName = name ?? "Oshinobu"
+        return update
+    }
+
+    /// Звонок один на один: удержания, объединения и тонового набора у нас нет. По умолчанию
+    /// CallKit всё это разрешает — на его экране была кнопка «Удержание», которая ничего не делала,
+    /// а второй звонок предлагал «Удержать и ответить».
+    private static func oneOnOneUpdate() -> CXCallUpdate {
+        let update = CXCallUpdate()
         update.hasVideo = false
+        update.supportsHolding = false
+        update.supportsGrouping = false
+        update.supportsUngrouping = false
+        update.supportsDTMF = false
         return update
     }
 
@@ -262,6 +292,10 @@ final class CallController: NSObject, CXProviderDelegate, @unchecked Sendable {
     func provider(_ provider: CXProvider, perform action: CXStartCallAction) {
         configureAudioSession()
         provider.reportOutgoingCall(with: action.callUUID, startedConnectingAt: Date())
+        // исходящему те же ограничения, что входящему (имя — из handle запроса)
+        let update = Self.oneOnOneUpdate()
+        update.remoteHandle = action.handle
+        provider.reportCall(with: action.callUUID, updated: update)
         action.fulfill()
     }
 

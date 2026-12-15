@@ -6,6 +6,11 @@ options:
   deploymentTarget:
     iOS: "18.0"
   developmentLanguage: en
+# версия — одна на приложение и расширение трансляции (App Store требует совпадения)
+settings:
+  base:
+    MARKETING_VERSION: "1.0.5"
+    CURRENT_PROJECT_VERSION: "16"
 packages:
   OshinobuCore:
     path: ../OshinobuCore
@@ -25,16 +30,18 @@ targets:
     sources:
       - path: Sources
       - path: Resources
+      - path: Shared
     dependencies:
       - package: OshinobuCore
       - package: WebRTC
       - package: Lottie
+      - target: OshinobuBroadcast
     info:
       path: Sources/Info.plist
       properties:
         CFBundleDisplayName: Oshinobu
-        CFBundleShortVersionString: "1.0.4"
-        CFBundleVersion: "15"
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
@@ -66,6 +73,37 @@ targets:
       path: Sources/Oshinobu.entitlements
       properties:
         aps-environment: development
+        # общая папка с расширением трансляции: через неё идёт показ экрана в звонке
+        com.apple.security.application-groups: [group.space.oshino.oshinobu]
+  # Показ экрана телефона в звонке (ReplayKit): снимает экран и передаёт кадры приложению
+  # через сокет в общей папке App Group (Shared/ScreenShareProtocol.swift).
+  OshinobuBroadcast:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Broadcast
+      - path: Shared
+    info:
+      path: Broadcast/Info.plist
+      properties:
+        CFBundleDisplayName: Oshinobu
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.broadcast-services-upload
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).SampleHandler
+          RPBroadcastProcessMode: RPBroadcastProcessModeSampleBuffer
+    entitlements:
+      path: Broadcast/OshinobuBroadcast.entitlements
+      properties:
+        com.apple.security.application-groups: [group.space.oshino.oshinobu]
+    settings:
+      base:
+        DEVELOPMENT_TEAM: JD9PBY7P74
+        PRODUCT_BUNDLE_IDENTIFIER: space.oshino.oshinobu.broadcast
+        SWIFT_VERSION: "5.9"
+        TARGETED_DEVICE_FAMILY: "1"
+        CODE_SIGN_STYLE: Automatic
   # Жесты на настоящем устройстве (удержание записи, панели): XCUITest нажимает как палец.
   OshinobuUITests:
     type: bundle.ui-testing

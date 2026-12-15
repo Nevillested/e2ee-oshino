@@ -43,6 +43,14 @@ final class WebRtcSession: NSObject, RtcSession, RTCPeerConnectionDelegate, @unc
     private var videoTrack: RTCVideoTrack?
     private var capturer: RTCCameraVideoCapturer?
     private var frontCamera = true
+    private var cameraRunning = false
+    /// Своё видео собеседнику — одна строка: камера и экран сменяют друг друга в ней без renegotiation.
+    private var videoSender: RTCRtpSender?
+    // показ экрана: кадры от расширения трансляции через ScreenShareServer
+    private var screenSource: RTCVideoSource?
+    private var screenTrack: RTCVideoTrack?
+    private var screenCapturer: RTCVideoCapturer?
+    private var sharing = false
     /// Видео собеседника — для экрана звонка.
     private(set) var remoteVideoTrack: RTCVideoTrack?
     private(set) var localVideoTrackForPreview: RTCVideoTrack?
@@ -107,19 +115,93 @@ final class WebRtcSession: NSObject, RtcSession, RTCPeerConnectionDelegate, @unc
 
     func setMicEnabled(_ enabled: Bool) { audioTrack?.isEnabled = enabled }
 
-    func setVideoEnabled(_ enabled: Bool) async throws {
-        if enabled, videoTrack == nil {
+    func setVideoInput(_ input: VideoInput?) async throws -> VideoInput? {
+        switch input {
+        case nil:
+            await stopCamera()
+            stopScreen()
+            return nil
+        case .screen:
+            // сначала экран: трансляции нет — камера остаётся как была
+            let track = try startScreen()
+            await stopCamera()
+            send(track)
+            return .screen
+        case .frontCamera, .backCamera:
+            let track = try await startCamera(front: input == .frontCamera)
+            stopScreen()
+            send(track)
+            return frontCamera ? .frontCamera : .backCamera
+        }
+    }
+
+    /// [track] — в строку своего видео; первый раз за звонок — новая строка (→ renegotiation).
+    private func send(_ track: RTCVideoTrack) {
+        if let sender = videoSender {
+            if sender.track?.trackId != track.trackId { sender.track = track }
+        } else {
+            videoSender = pc.add(track, streamIds: ["oshinobu"])
+        }
+    }
+
+    private func startCamera(front: Bool) async throws -> RTCVideoTrack {
+        let track: RTCVideoTrack
+        if let videoTrack {
+            track = videoTrack
+        } else {
             let source = WebRtcEngine.factory.videoSource()
-            let capturer = RTCCameraVideoCapturer(delegate: source)
-            let track = WebRtcEngine.factory.videoTrack(with: source, trackId: "video0")
-            pc.add(track, streamIds: ["oshinobu"]) // первая видеодорожка → renegotiation
+            capturer = RTCCameraVideoCapturer(delegate: source)
+            track = WebRtcEngine.factory.videoTrack(with: source, trackId: "video0")
             videoTrack = track
             localVideoTrackForPreview = track
-            self.capturer = capturer
             NotificationCenter.default.post(name: WebRtcSession.tracksChanged, object: self)
         }
-        videoTrack?.isEnabled = enabled
-        if enabled { try await startCapture() } else { await capturer?.stopCapture() }
+        frontCamera = front
+        try await startCapture()
+        cameraRunning = true
+        track.isEnabled = true
+        return track
+    }
+
+    private func stopCamera() async {
+        if cameraRunning { await capturer?.stopCapture() }
+        cameraRunning = false
+        videoTrack?.isEnabled = false
+    }
+
+    private struct NoBroadcast: Error, CustomStringConvertible { var description: String { "screen broadcast is not running" } }
+
+    /// Кадры идущей трансляции экрана — в свою дорожку.
+    private func startScreen() throws -> RTCVideoTrack {
+        if sharing, let screenTrack { return screenTrack }
+        let server = ScreenShareServer.shared
+        guard server.isBroadcasting else { throw NoBroadcast() }
+        let source = screenSource ?? WebRtcEngine.factory.videoSource(forScreenCast: true)
+        let capturer = screenCapturer ?? RTCVideoCapturer(delegate: source)
+        let track = screenTrack ?? WebRtcEngine.factory.videoTrack(with: source, trackId: "screen0")
+        screenSource = source
+        screenCapturer = capturer
+        screenTrack = track
+        sharing = true
+        track.isEnabled = true
+        server.setSink { [weak source] frame in source?.capturer(capturer, didCapture: frame) }
+        // трансляцию остановили не мы (пункт управления, блокировка) — сообщить звонку
+        server.onEnded = { [weak self] in
+            guard let self, self.sharing else { return }
+            self.stopScreen()
+            self.events.onScreenShareStopped()
+        }
+        return track
+    }
+
+    private func stopScreen() {
+        guard sharing else { return }
+        sharing = false
+        let server = ScreenShareServer.shared
+        server.setSink(nil)
+        server.onEnded = nil
+        server.endBroadcast()
+        screenTrack?.isEnabled = false
     }
 
     func switchCamera() async throws -> Bool {
@@ -131,17 +213,21 @@ final class WebRtcSession: NSObject, RtcSession, RTCPeerConnectionDelegate, @unc
     private func startCapture() async throws {
         guard let capturer else { return }
         let position: AVCaptureDevice.Position = frontCamera ? .front : .back
-        guard let device = RTCCameraVideoCapturer.captureDevices().first(where: { $0.position == position }),
+        let devices = RTCCameraVideoCapturer.captureDevices()
+        // нужной камеры нет (задней на некоторых iPad) — какая есть
+        guard let device = devices.first(where: { $0.position == position }) ?? devices.first,
               let format = RTCCameraVideoCapturer.supportedFormats(for: device)
                 .filter({ CMVideoFormatDescriptionGetDimensions($0.formatDescription).width <= 1280 })
                 .max(by: { CMVideoFormatDescriptionGetDimensions($0.formatDescription).width < CMVideoFormatDescriptionGetDimensions($1.formatDescription).width })
         else { return }
+        frontCamera = device.position == .front
         try await capturer.startCapture(with: device, format: format, fps: 30)
     }
 
     func restartIce() { pc.restartIce() }
 
     func close() {
+        stopScreen()
         capturer?.stopCapture()
         pc.close()
     }

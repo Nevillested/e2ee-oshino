@@ -6,6 +6,9 @@ public struct IceServer: Sendable { public let urls: [String]; public let userna
 
 public enum SignalingState: Sendable { case stable, haveLocalOffer, other }
 
+/// Что показываем собеседнику: камеру (переднюю или заднюю) или экран телефона.
+public enum VideoInput: Sendable, Equatable { case frontCamera, backCamera, screen }
+
 /// WebRTC-соединение одного звонка (реализация — в приложении, поверх WebRTC.framework).
 public protocol RtcSession: AnyObject, Sendable {
     var signalingState: SignalingState { get }
@@ -19,8 +22,10 @@ public protocol RtcSession: AnyObject, Sendable {
     func addIceCandidate(_ candidate: String, sdpMid: String?, sdpMLineIndex: Int32) async throws
     func startAudio(micEnabled: Bool) async throws
     func setMicEnabled(_ enabled: Bool)
-    /// Камера вкл/выкл; в первый раз добавляет видеодорожку (→ renegotiation).
-    func setVideoEnabled(_ enabled: Bool) async throws
+    /// Показывать [input] (nil — видео выключено). В первый раз за звонок добавляет видеодорожку
+    /// (→ renegotiation); смена камеры на экран и обратно — та же дорожка, без renegotiation.
+    /// Вернёт, что включилось на деле (задней камеры может не быть — тогда передняя).
+    func setVideoInput(_ input: VideoInput?) async throws -> VideoInput?
     /// Сменить камеру; true — теперь фронтальная.
     func switchCamera() async throws -> Bool
     /// Новые ICE-параметры (сменилась сеть): просит renegotiation, offer несёт новые ufrag/pwd.
@@ -34,6 +39,8 @@ public protocol RtcEvents: AnyObject, Sendable {
     func onConnected()
     func onFailed()
     func onRenegotiationNeeded()
+    /// Показ экрана остановила система (кнопкой в пункте управления, блокировкой и т. п.).
+    func onScreenShareStopped()
 }
 
 public protocol RtcEngine: Sendable {
@@ -98,6 +105,10 @@ public actor CallManager {
     public nonisolated let videoEnabled = StateValue(false)
     public nonisolated let remoteVideoEnabled = StateValue(false)
     public nonisolated let usingFrontCamera = StateValue(true)
+    /// Показываем собеседнику свой экран (видео включено, источник — экран, а не камера).
+    public nonisolated let screenSharing = StateValue(false)
+    /// Собеседник показывает свой экран: картинку — целиком, без обрезки и зеркала.
+    public nonisolated let remoteScreenSharing = StateValue(false)
     public nonisolated let incomingCalls = Broadcast<IncomingCall>()
     /// Звонок принят без экрана входящего (из CallKit) — открыть экран звонка.
     public nonisolated let openCallScreen = Broadcast<Void>()
@@ -132,7 +143,7 @@ public actor CallManager {
     public init(signaling: CallSignaling, messenger: PeerMessenger, router: MessageRouter, api: ApiClient, session: Session, chats: ChatStore,
                 engine: RtcEngine, log: Logger = NoopLogger(), now: @escaping @Sendable () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) },
                 endReasonDelay: Duration = .milliseconds(1800), ringTimeout: Duration = .seconds(120), stepTimeout: Duration = .seconds(20),
-                iceRecoveryTimeout: Duration = .seconds(30), iceRecoveryResend: Duration = .seconds(3),
+                iceRecoveryTimeout: Duration = .seconds(45), iceRecoveryResend: Duration = .seconds(3),
                 mediaConnectTimeout: Duration = .seconds(30)) {
         self.signaling = signaling
         self.messenger = messenger
@@ -285,6 +296,14 @@ public actor CallManager {
     }
 
     /// "Ответить" нажали в CallKit, когда offer ещё не пришёл — принять, как только придёт.
+    /// Сменилась основная сеть (Wi-Fi ↔ сотовая). Идёт разговор — восстанавливаем соединение
+    /// сразу, не дожидаясь, пока WebRTC через ~10 с сам признает старый путь мёртвым (как на Android).
+    public func onNetworkSwitched() {
+        guard state.value == .connected, connectedAt.value != nil else { return }
+        log.log("CallManager network switched mid-call — ICE restart")
+        startIceRecovery()
+    }
+
     public func requestAutoAccept() async {
         if state.value == .incomingRinging && pendingOfferSdp != nil { await autoAcceptAndOpen() } else { autoAcceptPending = true }
     }
@@ -305,19 +324,31 @@ public actor CallManager {
         rtc?.setMicEnabled(micEnabled.value)
     }
 
-    public func toggleVideo() async {
+    /// Включить камеру или показ экрана, сменить одно на другое; nil — выключить видео.
+    public func setVideoInput(_ input: VideoInput?) async {
         guard let rtc else { return }
-        let enabled = !videoEnabled.value
-        do { try await rtc.setVideoEnabled(enabled) } catch {
-            log.error("CallManager toggleVideo FAILED: \(error)")
+        let actual: VideoInput?
+        do { actual = try await rtc.setVideoInput(input) } catch {
+            log.error("CallManager setVideoInput(\(String(describing: input))) FAILED: \(error)")
+            problem("video input \(String(describing: input)) failed: \(error)")
             return
         }
-        videoEnabled.value = enabled
-        _ = await send("call_video_state", ["enabled": .bool(enabled)])
+        log.log("CallManager video input -> \(String(describing: actual))")
+        videoEnabled.value = actual != nil
+        screenSharing.value = actual == .screen
+        if actual == .frontCamera || actual == .backCamera { usingFrontCamera.value = actual == .frontCamera }
+        // "screen" — новое поле: старые клиенты его не знают и показывают экран как камеру
+        _ = await send("call_video_state", ["enabled": .bool(actual != nil), "screen": .bool(actual == .screen)])
+    }
+
+    private func screenShareStoppedBySystem() async {
+        guard screenSharing.value else { return }
+        log.log("CallManager screen share stopped by the system")
+        await setVideoInput(nil)
     }
 
     public func switchCamera() async {
-        guard let rtc, videoEnabled.value else { return }
+        guard let rtc, videoEnabled.value, !screenSharing.value else { return }
         do { usingFrontCamera.value = try await rtc.switchCamera() } catch { log.error("CallManager switchCamera FAILED: \(error)") }
     }
 
@@ -370,6 +401,7 @@ public actor CallManager {
         func onConnected() { Task { await manager?.markConnected() } }
         func onFailed() { Task { await manager?.connectionFailed() } }
         func onRenegotiationNeeded() { Task { await manager?.renegotiateIfConnected() } }
+        func onScreenShareStopped() { Task { await manager?.screenShareStoppedBySystem() } }
     }
 
     private func sendIce(_ candidate: String, _ mid: String?, _ index: Int32) async {
@@ -407,7 +439,7 @@ public actor CallManager {
     private func startIceRecovery() {
         guard let rtc else { return }
         if iceRecovery == nil {
-            log.log("CallManager connection FAILED mid-call — ICE restart (\(iceRecoveryTimeout) to recover)")
+            log.log("CallManager connection lost mid-call — ICE restart (\(iceRecoveryTimeout) to recover)")
             let timeout = iceRecoveryTimeout
             iceRecovery = Task { [weak self] in
                 try? await Task.sleep(for: timeout)
@@ -455,6 +487,8 @@ public actor CallManager {
         videoEnabled.value = false
         remoteVideoEnabled.value = false
         usingFrontCamera.value = true
+        screenSharing.value = false
+        remoteScreenSharing.value = false
     }
 
     // MARK: - сигналы
@@ -530,7 +564,10 @@ public actor CallManager {
             let index = Int32(payload["sdpMLineIndex"]?.int ?? 0)
             if remoteDescriptionSet, let rtc { try? await rtc.addIceCandidate(candidate, sdpMid: mid, sdpMLineIndex: index) }
             else { pendingCandidates.append((candidate, mid, index)) }
-        case "call_video_state": remoteVideoEnabled.value = payload["enabled"]?.bool ?? false
+        case "call_video_state":
+            let enabled = payload["enabled"]?.bool ?? false
+            remoteVideoEnabled.value = enabled
+            remoteScreenSharing.value = enabled && payload["screen"]?.bool == true
         case "call_reject": await endWithReason("call.declined")
         case "call_busy": await endWithReason("call.busy")
         case "call_cancel", "call_end": await resetLocal()

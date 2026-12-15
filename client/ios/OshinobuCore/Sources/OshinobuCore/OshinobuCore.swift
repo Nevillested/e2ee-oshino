@@ -165,6 +165,7 @@ public final class OshinobuCore: @unchecked Sendable {
                 self.logger.log("Network switched \(previous) -> \(iface) — dropping connections, reconnecting")
                 self.api.dropConnections()
                 self.ws.onNetworkSwitched()
+                Task { await self.calls.onNetworkSwitched() }
             } else {
                 self.ws.onNetworkAvailable()
             }

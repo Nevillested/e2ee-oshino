@@ -146,10 +146,6 @@ final class FormState: ObservableObject {
     }
 }
 
-private func hideKeyboard() {
-    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-}
-
 /// Вход: логин + пароль + код TOTP. Язык интерфейса берётся из аккаунта.
 struct LoginView: View {
     @EnvironmentObject private var model: AppModel

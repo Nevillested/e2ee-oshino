@@ -1,5 +1,6 @@
 import AVKit
 import OshinobuCore
+import ReplayKit
 import SwiftUI
 import WebRTC
 
@@ -14,8 +15,16 @@ final class CallViewModel: ObservableObject {
     @Published var video = false
     @Published var remoteVideo = false
     @Published var front = true
+    @Published var screen = false
+    @Published var remoteScreen = false
     /// Экран звонка свёрнут («свернуть»): вернуться — полосой над списком чатов или в чате.
-    @Published var minimized = false
+    @Published private(set) var minimized = false
+
+    /// Свернуть экран звонка / вернуться к нему — с анимацией; появление и уход экрана
+    /// по самому звонку (входящий, начало, конец) — сразу.
+    func setMinimized(_ value: Bool) {
+        withAnimation(.easeInOut(duration: 0.3)) { minimized = value }
+    }
     private var tasks: [Task<Void, Never>] = []
 
     func follow(_ calls: CallManager) {
@@ -33,6 +42,8 @@ final class CallViewModel: ObservableObject {
         tasks.append(Task { [weak self] in for await v in calls.videoEnabled.stream() { self?.video = v } })
         tasks.append(Task { [weak self] in for await v in calls.remoteVideoEnabled.stream() { self?.remoteVideo = v } })
         tasks.append(Task { [weak self] in for await v in calls.usingFrontCamera.stream() { self?.front = v } })
+        tasks.append(Task { [weak self] in for await v in calls.screenSharing.stream() { self?.screen = v } })
+        tasks.append(Task { [weak self] in for await v in calls.remoteScreenSharing.stream() { self?.remoteScreen = v } })
     }
 }
 
@@ -62,12 +73,23 @@ struct CallStatusText: View {
 struct CallScreens: View {
     @ObservedObject var call: CallViewModel
 
+    private var incoming: Bool { call.state == .incomingRinging }
+    private var shown: Bool { incoming || (call.state != .idle && !call.minimized) }
+
     var body: some View {
-        if call.state == .incomingRinging {
-            IncomingCallScreen(call: call)
-        } else if call.state != .idle && !call.minimized {
-            CallScreen(call: call)
+        Group {
+            if incoming {
+                IncomingCallScreen(call: call)
+            } else if shown {
+                // сворачивается к полосе «вернуться к звонку» вверху и разворачивается из неё
+                // (анимируется только смена minimized — см. CallViewModel.setMinimized)
+                CallScreen(call: call)
+                    .transition(.scale(scale: 0.6, anchor: .top).combined(with: .opacity))
+            }
         }
+        // экран звонка ложится поверх чата, а поле ввода под ним остаётся в фокусе — клавиатура
+        // висела бы над звонком (на Android экран звонка — отдельный экран, поле уходит само)
+        .onChange(of: shown, initial: true) { _, now in if now { hideKeyboard() } }
     }
 }
 
@@ -129,6 +151,14 @@ private struct CallScreen: View {
     @StateObject private var audio = CallAudioRoutes()
     @State private var remote: RTCVideoTrack?
     @State private var local: RTCVideoTrack?
+    @State private var inputChooser = false
+    @Environment(\.scenePhase) private var scenePhase
+
+    /// Что сейчас показываем собеседнику.
+    private var input: VideoInput? {
+        guard call.video else { return nil }
+        return call.screen ? .screen : call.front ? .frontCamera : .backCamera
+    }
 
     var body: some View {
         GeometryReader { g in
@@ -136,7 +166,8 @@ private struct CallScreen: View {
                 model.theme.background
                 if call.remoteVideo, let remote {
                     PipAnchorView(track: remote)
-                    RtcVideoView(track: remote)
+                    // экран собеседника — целиком, с полями; камера — на весь экран с обрезкой краёв
+                    RtcVideoView(track: remote, fit: call.remoteScreen).background(Color.black)
                     VStack(spacing: 0) {
                         name.font(.roboto(14)).foregroundStyle(.white)
                         CallStatusText(call: call).font(.roboto(12)).foregroundStyle(.white.opacity(0.7))
@@ -155,11 +186,15 @@ private struct CallScreen: View {
                     }
                 }
                 if call.state == .connected || call.state == .outgoingRinging {
-                    SelfView(video: call.video, track: local, front: call.front, area: g.size)
+                    SelfView(video: call.video, screen: call.screen, track: local, front: call.front, area: g.size)
                 }
-                IconButtonM(.closeFullscreen) { call.minimized = true }
+                IconButtonM(.closeFullscreen) { call.setMinimized(true) }
                     .padding(.top, windowSafeArea.top + 8).padding(.trailing, 8)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                // выбор источника видео открыт — тап мимо закрывает
+                if inputChooser {
+                    Color.clear.contentShape(Rectangle()).onTapGesture { inputChooser = false }
+                }
                 buttons
                     .padding(.bottom, windowSafeArea.bottom + 32)
                     .frame(maxHeight: .infinity, alignment: .bottom)
@@ -168,9 +203,15 @@ private struct CallScreen: View {
         .ignoresSafeArea()
         .task { await refreshTracks() }
         .onReceive(NotificationCenter.default.publisher(for: WebRtcSession.tracksChanged)) { _ in Task { await refreshTracks() } }
-        // видео в разговоре — экран не гаснет
-        .onChange(of: call.video || call.remoteVideo, initial: true) { _, on in UIApplication.shared.isIdleTimerDisabled = on }
+        // в разговоре экран не гаснет по таймауту, пока телефон не у уха: видео, громкая связь,
+        // наушники (у уха экран гасит датчик приближения — сам iOS)
+        .onChange(of: call.state == .connected && (call.video || call.remoteVideo || audio.route != .earpiece), initial: true) { _, on in
+            UIApplication.shared.isIdleTimerDisabled = on
+        }
         .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
+        // системное окно трансляции поверх приложения или трансляция началась — выбор закрываем
+        .onChange(of: scenePhase) { _, phase in if phase != .active { inputChooser = false } }
+        .onChange(of: call.screen) { _, on in if on { inputChooser = false } }
     }
 
     @ViewBuilder private var name: some View {
@@ -186,18 +227,32 @@ private struct CallScreen: View {
                             tint: call.mic ? model.theme.textPrimary : model.theme.onPrimary) { Task { await calls.toggleMic() } }
             Spacer()
             VStack(spacing: 8) {
-                if call.video {
+                // над кнопкой видео: у камеры — разворот, у показа экрана — его остановка
+                switch input {
+                case .frontCamera, .backCamera:
                     RoundCallButton(icon: .cameraswitch, background: call.front ? idle : model.theme.primary,
                                     tint: call.front ? model.theme.textPrimary : model.theme.onPrimary) { Task { await calls.switchCamera() } }
+                        .accessibilityLabel(Text("call_switchCamera"))
+                case .screen:
+                    RoundCallButton(icon: .stopScreenShare, background: endRed, tint: .white) { Task { await calls.setVideoInput(nil) } }
+                        .accessibilityLabel(Text("call_stopScreenShare"))
+                case nil:
+                    EmptyView()
                 }
-                RoundCallButton(icon: .videocamOff, background: call.video ? model.theme.primary : idle,
-                                tint: call.video ? model.theme.onPrimary : model.theme.textPrimary) {
-                    Task {
-                        if !call.video, !(await AVCaptureDevice.requestAccess(for: .video)) { return }
-                        await calls.toggleVideo()
+                RoundCallButton(icon: input?.icon ?? .videocamOff, background: input != nil ? model.theme.primary : idle,
+                                tint: input != nil ? model.theme.onPrimary : model.theme.textPrimary) { inputChooser.toggle() }
+                    .accessibilityLabel(Text("call_videoChoose"))
+                    .overlay(alignment: .bottom) {
+                        if inputChooser {
+                            VideoInputChooser(current: input) { pick($0) }
+                                .fixedSize()
+                                .offset(y: -(56 + 12))
+                                .transition(.scale(scale: 0.8, anchor: .bottom).combined(with: .opacity))
+                        }
                     }
-                }
+                    .animation(.easeOut(duration: 0.15), value: inputChooser)
             }
+            .zIndex(1)
             Spacer()
             if audio.routes.contains(.bluetooth) {
                 RoundCallButton(icon: audio.route.icon, background: model.theme.primary, tint: model.theme.onPrimary) { showOutputs() }
@@ -209,6 +264,17 @@ private struct CallScreen: View {
             Spacer()
             RoundCallButton(icon: .callEnd, background: endRed, tint: .white) { Task { await calls.hangUp() } }
             Spacer()
+        }
+    }
+
+    /// Выбран источник видео (экран выбирается системной кнопкой трансляции в самом списке).
+    private func pick(_ picked: VideoInput?) {
+        inputChooser = false
+        guard picked != input else { return }
+        let calls = model.core.calls
+        Task {
+            if picked == .frontCamera || picked == .backCamera, !(await AVCaptureDevice.requestAccess(for: .video)) { return }
+            await calls.setVideoInput(picked)
         }
     }
 
@@ -262,6 +328,7 @@ private struct OutputList: View {
 private struct SelfView: View {
     @EnvironmentObject private var model: AppModel
     let video: Bool
+    let screen: Bool
     let track: RTCVideoTrack?
     let front: Bool
     let area: CGSize
@@ -273,7 +340,14 @@ private struct SelfView: View {
         let x = min(max(0, offset.width), area.width - 100), y = min(max(0, offset.height), area.height - top - bottom - 140)
         ZStack {
             model.theme.surface
-            if video, let track {
+            if screen {
+                // свой экран в окошке не показываем (картинка в картинке самого себя) — только знак
+                VStack(spacing: 6) {
+                    MIcon(.mobileScreenShare, tint: model.theme.primary)
+                    Text("call_screenShown").font(.roboto(11)).foregroundStyle(model.theme.textMuted).multilineTextAlignment(.center)
+                }
+                .padding(8)
+            } else if video, let track {
                 RtcVideoView(track: track, mirrored: front).id(front)
             } else {
                 Text("call_cameraOff").font(.roboto(11)).foregroundStyle(model.theme.textMuted).multilineTextAlignment(.center).padding(8)
@@ -310,7 +384,7 @@ struct OngoingCallBanner: View {
             .frame(maxWidth: .infinity)
             .background(Color(hex: 0xCCFF90))
             .contentShape(Rectangle())
-            .onTapGesture { call.minimized = false }
+            .onTapGesture { call.setMinimized(false) }
         }
     }
 }
@@ -395,6 +469,8 @@ final class CallAudioRoutes: ObservableObject {
 struct RtcVideoView: UIViewRepresentable {
     let track: RTCVideoTrack
     var mirrored = false
+    /// Целиком, с полями (показ экрана); иначе — заполнить, обрезав края (камера).
+    var fit = false
 
     func makeUIView(context: Context) -> RTCMTLVideoView {
         let v = RTCMTLVideoView()
@@ -405,7 +481,7 @@ struct RtcVideoView: UIViewRepresentable {
         return v
     }
 
-    func updateUIView(_ v: RTCMTLVideoView, context: Context) {}
+    func updateUIView(_ v: RTCMTLVideoView, context: Context) { v.videoContentMode = fit ? .scaleAspectFit : .scaleAspectFill }
 
     static func dismantleUIView(_ v: RTCMTLVideoView, coordinator: Coordinator) { coordinator.track?.remove(v) }
 
@@ -421,4 +497,73 @@ struct PipAnchorView: UIViewRepresentable {
     func makeUIView(context: Context) -> CallPipAnchor { CallPipAnchor() }
     func updateUIView(_ v: CallPipAnchor, context: Context) { v.attach(track) }
     static func dismantleUIView(_ v: CallPipAnchor, coordinator: ()) { v.detach() }
+}
+
+extension VideoInput {
+    /// Значок источника — понятен без подписи.
+    var icon: MaterialIcon {
+        switch self {
+        case .frontCamera: .cameraFront
+        case .backCamera: .cameraRear
+        case .screen: .mobileScreenShare
+        }
+    }
+
+    var label: LocalizedStringKey {
+        switch self {
+        case .frontCamera: "call_videoFrontCamera"
+        case .backCamera: "call_videoBackCamera"
+        case .screen: "call_videoScreen"
+        }
+    }
+}
+
+/// Выбор, что показывать: экран, задняя камера, передняя; при включённом видео — ещё «выключить».
+/// Столбик значков над кнопкой видео; текущий источник подсвечен. Экран включает системная
+/// кнопка трансляции (только она может запустить показ всего экрана телефона) — она лежит
+/// прозрачной поверх нашего значка и сама принимает нажатие.
+private struct VideoInputChooser: View {
+    @EnvironmentObject private var model: AppModel
+    let current: VideoInput?
+    let onPick: (VideoInput?) -> Void
+
+    var body: some View {
+        VStack(spacing: 6) {
+            ForEach([VideoInput.screen, .backCamera, .frontCamera], id: \.self) { input in
+                let on = input == current
+                let button = RoundCallButton(icon: input.icon, background: on ? model.theme.primary : model.theme.background,
+                                             tint: on ? model.theme.onPrimary : model.theme.textPrimary, size: 52) { onPick(input) }
+                    .accessibilityLabel(Text(input.label))
+                if input == .screen && !on {
+                    button.overlay { BroadcastPicker().frame(width: 52, height: 52).clipShape(Circle()) }
+                } else {
+                    button
+                }
+            }
+            if current != nil {
+                RoundCallButton(icon: .videocamOff, background: model.theme.background, tint: model.theme.textPrimary, size: 52) { onPick(nil) }
+                    .accessibilityLabel(Text("call_videoOff"))
+            }
+        }
+        .padding(6)
+        .background(model.theme.surface, in: Capsule())
+    }
+}
+
+/// Системная кнопка «начать трансляцию» нашего расширения, без своего значка (его рисуем мы).
+private struct BroadcastPicker: UIViewRepresentable {
+    func makeUIView(context: Context) -> RPSystemBroadcastPickerView {
+        let picker = RPSystemBroadcastPickerView(frame: CGRect(x: 0, y: 0, width: 52, height: 52))
+        picker.preferredExtension = (Bundle.main.bundleIdentifier ?? "") + ".broadcast"
+        picker.showsMicrophoneButton = false
+        return picker
+    }
+
+    func updateUIView(_ picker: RPSystemBroadcastPickerView, context: Context) {
+        for case let button as UIButton in picker.subviews {
+            button.setImage(nil, for: .normal)
+            button.setImage(nil, for: .highlighted)
+            button.frame = picker.bounds
+        }
+    }
 }

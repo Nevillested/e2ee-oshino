@@ -25,7 +25,7 @@ struct AttachButton: View {
                     model.popups.dismiss()
                     // галерея и «Файлы» на Android — отдельные окна: клавиатура поля ввода уходит
                     if choice != nil {
-                        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                        hideKeyboard()
                     }
                     switch choice {
                     case .media:

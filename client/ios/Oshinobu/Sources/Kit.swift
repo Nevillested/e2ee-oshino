@@ -24,6 +24,12 @@ func tr(_ key: String) -> String {
     return s == k ? key : s
 }
 
+/// Убрать клавиатуру: снять фокус с любого поля ввода в приложении.
+@MainActor
+func hideKeyboard() {
+    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+}
+
 /// Красный цвет ошибок — один на всё приложение.
 let errorRed = Color(hex: 0xE53935)
 

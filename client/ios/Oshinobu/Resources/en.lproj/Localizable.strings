@@ -367,6 +367,14 @@
 "call_ongoingWith" = "Call in progress with %1$@";
 "call_endAction" = "End call";
 "call_minimize" = "Minimize";
+"call_videoChoose" = "Video";
+"call_videoFrontCamera" = "Front camera";
+"call_videoBackCamera" = "Rear camera";
+"call_videoScreen" = "Show screen";
+"call_videoOff" = "Turn off video";
+"call_switchCamera" = "Switch camera";
+"call_stopScreenShare" = "Stop showing screen";
+"call_screenShown" = "Your screen is visible to the other party";
 "call_overlayTitle" = "Full-screen incoming calls";
 "call_overlayBody" = "To show incoming calls on the whole screen even while you use the phone, allow Oshinobu to display over other apps.";
 "call_overlayAllow" = "Allow";

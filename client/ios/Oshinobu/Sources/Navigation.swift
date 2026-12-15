@@ -334,7 +334,7 @@ struct NavHost<Route: Hashable, Root: View, Screen: View>: View {
                     let dx = v.translation.width, dy = v.translation.height
                     if dx > 0 && dx > abs(dy) {
                         swipeId = id
-                        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                        hideKeyboard()
                     }
                 }
                 if swipeId == id { nav.seekBack(id, fraction: max(0, v.translation.width) / max(1, width)) }
